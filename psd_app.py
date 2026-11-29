@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 import matplotlib
 matplotlib.use("QtAgg")
 from matplotlib.figure import Figure
+from matplotlib.patches import Patch
 from matplotlib.backends.backend_qtagg import (
     FigureCanvasQTAgg as Canvas, NavigationToolbar2QT as Toolbar)
 
@@ -29,7 +30,7 @@ import psd_core as core
 BLUE, ORANGE, AQUA, YELLOW = "#3a8ae6", "#e8622c", "#17a673", "#f2b632"
 MAGENTA, GREEN, VIOLET, RED = "#d9648f", "#2fbf71", "#7a68e8", "#ef5350"
 INK, INK2, GRID, SURFACE, PLAN = "#f2f2f0", "#c9c8c3", "#3d3d3a", "#1a1a19", "#a8a7a2"
-BLUE_LIGHT = "#8db8f0"
+BLUE_LIGHT, ORANGE_LIGHT = "#8db8f0", "#f0a47f"
 # estados (fondo, letra) — semáforo único del programa
 ESTADO_ALTA = ("#c62828", "#ffeb3b")    # rojo con letras amarillas
 ESTADO_MEDIA = ("#fdd835", "#000000")   # amarillo con letras negras
@@ -859,20 +860,47 @@ class Ventana(QMainWindow):
             pg.llenar([], [])
             pg.dibujar()
             return
-        x = list(range(len(dias)))
-        sec = [r["dry"] for r in dias]
-        agua = [max(r["wet"] - r["dry"], 0) for r in dias]
-        a1.bar(x, sec, color=BLUE, width=0.72, label="Seco")
-        a1.bar(x, agua, bottom=sec, color=BLUE_LIGHT, width=0.72, edgecolor=SURFACE, linewidth=1, label="Humedad")
-        a1.set_title("Concentrado filtrado por día (t)")
-        a1.legend(loc="upper left", ncols=2)
-        eje_dias(a1, dias)
-        Hover(pg.canvas, a1, [(i, r["wet"], f"{fd(r['fecha'])}\nhúmedo {fn(r['wet'], 2)} t\nseco {fn(r['dry'], 2)} t")
-                              for i, r in enumerate(dias)])
-        a2.bar(x, [r["cu_filt"] for r in dias], color=C_CONC, width=0.72)
-        a2.set_title("Cu fino filtrado por día (t, solo lotes con ley)")
-        eje_dias(a2, dias)
-        Hover(pg.canvas, a2, [(i, r["cu_filt"], f"{fd(r['fecha'])}\n{fn(r['cu_filt'], 2)} t Cu") for i, r in enumerate(dias)])
+        # por turno (TA/TB), con el turno que trae cada lote
+        tv = self.turnos_vis(R)
+        agg = {}
+        for l in R.lotes:
+            k = (l["fecha"], l["turno"])
+            z = agg.setdefault(k, dict(wet=0.0, dry=0.0, cu=0.0, n=0))
+            z["n"] += 1
+            z["wet"] += (l["wet"] or 0) / 1000.0
+            if l["dry"] is not None:
+                z["dry"] += l["dry"] / 1000.0
+                if l["cut"]:
+                    z["cu"] += l["dry"] * l["cut"] / 100000.0
+        x = list(range(len(tv)))
+        v = [agg.get((r["fecha"], r["turno"]), dict(wet=0.0, dry=0.0, cu=0.0, n=0)) for r in tv]
+        col = [C_TA if r["turno"] == "TA" else C_TB for r in tv]
+        claro = [BLUE_LIGHT if r["turno"] == "TA" else ORANGE_LIGHT for r in tv]
+        sec = [z["dry"] for z in v]
+        agua = [max(z["wet"] - z["dry"], 0) for z in v]
+        a1.bar(x, sec, color=col, width=0.8)
+        a1.bar(x, agua, bottom=sec, color=claro, width=0.8, edgecolor=SURFACE, linewidth=0.6)
+        a1.set_title("Concentrado filtrado por turno (t): seco + humedad")
+        a1.legend(handles=[Patch(color=C_TA, label="TA seco"), Patch(color=BLUE_LIGHT, label="TA humedad"),
+                           Patch(color=C_TB, label="TB seco"), Patch(color=ORANGE_LIGHT, label="TB humedad")],
+                  loc="upper left", ncols=4)
+        eje_turnos(a1, tv)
+        Hover(pg.canvas, a1, [(i, z["wet"], f"{fd(r['fecha'])} {r['turno']}\nhúmedo {fn(z['wet'], 2)} t\nseco {fn(z['dry'], 2)} t"
+                                f"\nhumedad {fn(z['wet'] - z['dry'], 2)} t\n{z['n']} lote(s)")
+                              for i, (r, z) in enumerate(zip(tv, v)) if z["n"]])
+        a2.bar(x, [z["cu"] for z in v], color=col, width=0.8)
+        a2.set_title("Cu fino filtrado por turno (t, solo lotes con ley)")
+        a2.legend(handles=[Patch(color=C_TA, label="TA"), Patch(color=C_TB, label="TB")], loc="upper left", ncols=2)
+        eje_turnos(a2, tv)
+        Hover(pg.canvas, a2, [(i, z["cu"], f"{fd(r['fecha'])} {r['turno']}\n{fn(z['cu'], 2)} t Cu")
+                              for i, (r, z) in enumerate(zip(tv, v)) if z["n"]])
+        usados = {(r["fecha"], r["turno"]) for r in tv}
+        fuera = [l for l in R.lotes if (l["fecha"], l["turno"]) not in usados]
+        if fuera:
+            t_f = sum((l["dry"] if l["dry"] is not None else (l["wet"] or 0)) for l in fuera) / 1000.0
+            a1.annotate(f"{len(fuera)} lote(s) sin turno válido, no graficados ({fn(t_f, 1)} t)", xy=(1, 1),
+                        xycoords="axes fraction", xytext=(-4, -4), textcoords="offset points", ha="right", va="top",
+                        fontsize=8, color=YELLOW)
         filas, colores = [], []
         for l in sorted(R.lotes, key=lambda z: (z["fecha"], z["turno"])):
             filas.append((l["met"], fd(l["fecha"]), l["turno"], fn(l["wet"] / 1000, 2), fn(l["hum"], 2),
