@@ -175,10 +175,21 @@ class Datos:
         tipo = tipo_archivo(wb)
         if tipo is None:
             raise ValueError("No reconozco este archivo: hojas = " + ", ".join(wb.sheetnames[:6]))
+        self._limpiar(tipo)        # cargar un archivo REEMPLAZA lo anterior de su mismo tipo (sin duplicar)
         {"log": self._log, "control": self._control, "jefe": self._jefe, "recepcion": self._recepcion,
          "p80": self._p80, "oficial": self._oficial}[tipo](wb)
         self.fuentes[tipo] = ruta.replace("\\", "/").split("/")[-1]
         return tipo
+
+    def _limpiar(self, tipo):
+        """Borra solo los datos de este tipo de archivo. Log, Control y Recepción ya se reasignan al leerlos."""
+        if tipo == "p80":
+            self.p80_ro, self.p80_cn = [], []
+        elif tipo == "oficial":
+            self.oficial = []
+        elif tipo == "jefe":
+            self.dias.clear()
+            self.turnos.clear()
 
     # -- Reporte Jefe de Turno ---------------------------------------------
     def _jefe(self, wb):
