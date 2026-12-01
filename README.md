@@ -75,3 +75,13 @@ Si el archivo que alguien abre es **más antiguo** que lo ya publicado, el progr
 ## Tema oscuro y colores
 
 Toda la ventana usa tema oscuro (letras blancas sobre fondo oscuro). Semáforo único en tablas y alertas: **alta** = fondo rojo con letras amarillas; **media** = fondo amarillo con letras negras; **cerrado** = fondo blanco con letras negras. Los colores de los gráficos están validados para fondo oscuro y para daltonismo.
+
+
+## Meses y bases mensuales
+
+- El selector **Mes** (barra superior) elige qué mes se observa. Cada mes tiene **su propio Plan**.
+- Al cargar un archivo (Jefe de Turno, Control de Muestras, P80, Filtrado) el programa lo **reparte por fecha**: los meses que trae reemplazan a los ya cargados, sin duplicar y **sin borrar los demás meses**.
+- Con carpeta compartida, se crea una base por mes en `bases/AAAA-MM.json` (incluye el plan). Cada tipo de archivo ocupa su propia sección, así que dos personas que suben archivos distintos del mismo mes no se pisan. El botón **Generar bases mensuales** reparte todo lo cargado de una vez.
+- Log de Muestras y Recepción siguen publicándose en `datos/`.
+- La pestaña **Comparación de meses** resume cada mes contra su plan.
+- La ventana se puede achicar libremente (las barras de botones se desplazan).

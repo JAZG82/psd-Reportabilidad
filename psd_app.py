@@ -226,6 +226,7 @@ class Ventana(QMainWindow):
         super().__init__()
         self.setWindowTitle("PSD · Reportabilidad — Planta Santo Domingo")
         self.resize(1360, 860)
+        self.setMinimumSize(520, 380)
         self.setAcceptDrops(True)
         self.datos = core.Datos()
         self.R = None
@@ -258,14 +259,28 @@ class Ventana(QMainWindow):
         b = QPushButton("Cargar datos compartidos")
         b.clicked.connect(lambda: self.cargar_compartidos(True))
         top.addWidget(b)
+        b = QPushButton("Generar bases mensuales")
+        b.setToolTip("Reparte lo cargado por mes y crea/actualiza una base por mes en la carpeta compartida")
+        b.clicked.connect(self.generar_bases)
+        top.addWidget(b)
         top.addSpacing(14)
         self.lbl_fuentes = QLabel()
         top.addWidget(self.lbl_fuentes, 1)
-        root.addLayout(top)
+        root.addWidget(self._barra(top))
 
         # barra de plan
         pl = QHBoxLayout()
-        pl.addWidget(QLabel("<b>Plan del mes</b>"))
+        pl.addWidget(QLabel("<b>Mes</b>"))
+        self.cb_mes = QComboBox()
+        self.cb_mes.setMinimumWidth(150)
+        self.cb_mes.setToolTip("Mes que se está observando")
+        self.cb_mes.currentIndexChanged.connect(self._cambio_mes)
+        pl.addWidget(self.cb_mes)
+        pl.addSpacing(12)
+        self.lbl_plan = QLabel("<b>Plan del mes</b>")
+        pl.addWidget(self.lbl_plan)
+        self.planes = {}               # "AAAA-MM" -> plan de ese mes
+        self._cargando_plan = False
         self.sp = {}
         for clave, rot, vmin, vmax, dec, val, suf in (
                 ("molienda", "Molienda", 0, 200000, 0, 21300, " t"),
@@ -279,18 +294,18 @@ class Ventana(QMainWindow):
             s.setValue(val)
             s.setSuffix(suf)
             s.setGroupSeparatorShown(True)
-            s.valueChanged.connect(self.refrescar)
+            s.valueChanged.connect(self._plan_editado)
             pl.addWidget(s)
             self.sp[clave] = s
         pl.addWidget(QLabel("Días del mes"))
         s = QSpinBox()
         s.setRange(28, 31)
         s.setValue(30)
-        s.valueChanged.connect(self.refrescar)
+        s.valueChanged.connect(self._plan_editado)
         pl.addWidget(s)
         self.sp["dias"] = s
         pl.addStretch(1)
-        root.addLayout(pl)
+        root.addWidget(self._barra(pl))
 
         # pestañas
         self.tabs = QTabWidget()
@@ -302,7 +317,8 @@ class Ventana(QMainWindow):
                 ("acopio", "Acopio", {"alto_fig": 6.2}),
                 ("leyes", "Leyes", {"alto_fig": 6.2}), ("rec", "Recuperación", {}),
                 ("filt", "Filtrado", {}), ("p80", "P80", {"alto_fig": 6.2}),
-                ("reac", "Reactivos", {"alto_fig": 8.0}), ("conc", "Conciliación", {"con_fig": False, "estirar_ultima": True})):
+                ("reac", "Reactivos", {"alto_fig": 8.0}), ("conc", "Conciliación", {"con_fig": False, "estirar_ultima": True}),
+                ("comp", "Comparación de meses", {"alto_fig": 4.2, "reparto": (2, 3)})):
             pg = Pagina(**kw)
             self.p[clave] = pg
             self.tabs.addTab(pg, titulo)
@@ -316,12 +332,32 @@ class Ventana(QMainWindow):
         fila.addStretch(1)
         self.p["recep"].layout().insertLayout(0, fila)
         self.tabs.currentChanged.connect(lambda _: self._ajustar_actual())
+        self.tabs.currentChanged.connect(lambda _: self._comp_si_visible())
+        self._comp_sucio = True
         self.lbl_cob = QLabel()
         self.lbl_cob.setWordWrap(True)
         self.lbl_cob.setContentsMargins(6, 6, 6, 6)
         self.p["conc"].layout().insertWidget(0, self.lbl_cob)
+        self._mes_manual = False
+        self._leer_planes_local()
         self.refrescar()
         QTimer.singleShot(600, self._auto_compartidos)
+
+    def _barra(self, lay):
+        """Envuelve una fila de controles en un área con desplazamiento horizontal: la ventana puede achicarse libremente."""
+        from PySide6.QtWidgets import QScrollArea, QFrame
+        cont = QWidget()
+        cont.setLayout(lay)
+        lay.setContentsMargins(0, 0, 0, 0)
+        sa = QScrollArea()
+        sa.setWidget(cont)
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame)
+        sa.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        sa.setMinimumWidth(200)
+        sa.setFixedHeight(cont.sizeHint().height() + 14)
+        return sa
 
     def _ajustar_actual(self):
         pg = self.tabs.currentWidget()
@@ -378,8 +414,9 @@ class Ventana(QMainWindow):
                 QMessageBox.information(self, "Datos compartidos",
                                         "Primero elija la carpeta compartida (botón «Carpeta compartida…»).")
             return
-        comp = core.datos_compartidos(carpeta)
-        if not comp:
+        comp = {t: v for t, v in core.datos_compartidos(carpeta).items() if t not in core.MENSUALES}
+        bases = core.bases_compartidas(carpeta)
+        if not comp and not bases:
             if avisar:
                 QMessageBox.information(self, "Datos compartidos", "La carpeta no tiene datos publicados todavía.")
             return
@@ -387,11 +424,17 @@ class Ventana(QMainWindow):
         for tipo, (_, m) in comp.items():  # mostrar el nombre original del archivo
             if tipo in self.datos.fuentes:
                 self.datos.fuentes[tipo] = f"{m.get('archivo', tipo)} (compartido)"
+        planes, metas = core.cargar_bases(self.datos, carpeta)
+        if planes:
+            self.planes.update(planes)
+            self._guardar_planes_local()
+        self._comp_sucio = True
         self.refrescar()
-        ult = max(comp.values(), key=lambda x: x[1].get("cargado", ""))[1]
+        todas = [m for _, m in comp.values()] + [m for _, m in metas]
+        ult = max(todas, key=lambda x: x.get("cargado", ""), default={})
         c = ult.get("cargado", "")
         self.statusBar().showMessage(
-            f"Datos compartidos cargados. Última carga: {ult.get('por', '?')} · "
+            f"Datos compartidos cargados ({len(bases)} meses con base). Última carga: {ult.get('por', '?')} · "
             f"{c[8:10]}-{c[5:7]}-{c[2:4]} {c[11:16]}")
 
     def _auto_compartidos(self):
@@ -405,6 +448,12 @@ class Ventana(QMainWindow):
         pub = []
         for ruta, tipo in cargados:
             try:
+                if tipo in core.MENSUALES:   # una base por mes: se reparte el archivo por fecha
+                    ms = core.publicar_bases(self.datos, carpeta, tipo, os.path.basename(ruta), self.planes,
+                                             self.datos.ult_meses.get(tipo))
+                    if ms:
+                        pub.append(f"{core.NOMBRES[tipo]} ({len(ms)} mes{'es' if len(ms) != 1 else ''})")
+                    continue
                 est, ex = core.publicar_datos(carpeta, ruta, tipo)
                 if est == "mas_nuevo":
                     c = ex.get("cargado", "")
@@ -444,7 +493,134 @@ class Ventana(QMainWindow):
 
     def limpiar(self):
         self.datos = core.Datos()
+        self._mes_manual = False
+        self._comp_sucio = True
         self.refrescar()
+
+    # -- meses y plan por mes ---------------------------------------------------
+    def _c(self):
+        return self.__dict__.setdefault("_cfg", QSettings("LuxMinerals", "PSD_Reportabilidad", self))
+
+    def _leer_planes_local(self):
+        import json
+        try:
+            self.planes = json.loads(str(self._c().value("planes_mes", "{}")) or "{}")
+        except Exception:
+            self.planes = {}
+
+    def _guardar_planes_local(self):
+        import json
+        self._c().setValue("planes_mes", json.dumps(self.planes))
+
+    def plan_de(self, ym):
+        """Plan guardado del mes; si no tiene, hereda el del mes anterior con plan (sin guardarlo)."""
+        import calendar
+        k = core.clave_mes(ym)
+        if k in self.planes:
+            return dict(core.PLAN_DEFECTO, **self.planes[k])
+        prev = [m for m in self.planes if m < k]
+        p = dict(core.PLAN_DEFECTO, **(self.planes[max(prev)] if prev else {}))
+        p["dias"] = calendar.monthrange(*ym)[1]
+        return p
+
+    def _poner_plan_ui(self, ym):
+        self._cargando_plan = True
+        try:
+            p = self.plan_de(ym) if ym else dict(core.PLAN_DEFECTO)
+            for k, sp in self.sp.items():
+                sp.blockSignals(True)
+                sp.setValue(p[k])
+                sp.blockSignals(False)
+            self.lbl_plan.setText(f"<b>Plan de {core.nombre_mes(ym)}</b>" if ym else "<b>Plan del mes</b>")
+        finally:
+            self._cargando_plan = False
+
+    def _sync_mes(self):
+        d = self.datos
+        meses = d.meses_disponibles()
+        if not getattr(self, "_mes_manual", False) or d.mes_sel not in meses:
+            self._mes_manual = False
+            d.mes_sel = None
+            d.consolidar()
+            objetivo = d.mes if d.mes in meses else (meses[-1] if meses else None)
+        else:
+            objetivo = d.mes_sel
+        d.mes_sel = objetivo if self._mes_manual else None
+        cb = self.cb_mes
+        cb.blockSignals(True)
+        if [cb.itemData(i) for i in range(cb.count())] != meses:
+            cb.clear()
+            for m in meses:
+                cb.addItem(core.nombre_mes(m).capitalize(), m)
+        if objetivo is not None:
+            cb.setCurrentIndex(meses.index(objetivo))
+        cb.setEnabled(bool(meses))
+        cb.blockSignals(False)
+        if objetivo != getattr(self, "_mes_ui", "x"):
+            self._mes_ui = objetivo
+            self._poner_plan_ui(objetivo)
+
+    def _cambio_mes(self, _i):
+        ym = self.cb_mes.currentData()
+        if ym is None:
+            return
+        self._mes_manual = True
+        self.datos.mes_sel = ym
+        self._mes_ui = ym
+        self._poner_plan_ui(ym)
+        self.refrescar()
+
+    def _plan_editado(self, *_):
+        if not hasattr(self, "p") or self._cargando_plan:
+            return
+        ym = self.cb_mes.currentData()
+        if ym is not None:
+            self.planes[core.clave_mes(ym)] = self.plan()
+            self._guardar_planes_local()
+            carpeta = self.carpeta_compartida()
+            if carpeta:
+                t = self.__dict__.get("_t_plan")
+                if t is None:
+                    t = self._t_plan = QTimer(self)
+                    t.setSingleShot(True)
+                    t.timeout.connect(self._publicar_plan)
+                self._plan_pend = ym
+                t.start(900)
+        self.refrescar()
+
+    def _publicar_plan(self):
+        carpeta, ym = self.carpeta_compartida(), self.__dict__.get("_plan_pend")
+        if carpeta and ym:
+            try:
+                core.guardar_plan_base(carpeta, ym, self.planes[core.clave_mes(ym)])
+            except Exception as ex:
+                self.statusBar().showMessage(f"No se pudo guardar el plan en la carpeta compartida: {ex}")
+
+    def generar_bases(self):
+        carpeta = self.carpeta_compartida()
+        if not carpeta:
+            self.elegir_carpeta_compartida()
+            carpeta = self.carpeta_compartida()
+            if not carpeta:
+                return
+        d = self.datos
+        tipos = [t for t in core.MENSUALES if t in d.fuentes]
+        if not tipos:
+            QMessageBox.information(self, "Bases mensuales",
+                                    "Aún no hay datos cargados (Jefe de Turno, Control de Muestras, P80 o Filtrado).")
+            return
+        meses = set()
+        try:
+            for t in tipos:
+                nombre = d.fuentes[t].replace(" (compartido)", "")
+                meses |= set(core.publicar_bases(d, carpeta, t, nombre, self.planes))
+        except Exception as ex:
+            QMessageBox.warning(self, "Bases mensuales", f"No se pudieron generar las bases:\n{ex}")
+            return
+        QMessageBox.information(
+            self, "Bases mensuales",
+            f"Se generó/actualizó una base por mes en la carpeta compartida ({len(meses)} meses):\n" +
+            ", ".join(core.clave_mes(m) for m in sorted(meses)))
 
     # -- refresco general -------------------------------------------------------
     def plan(self):
@@ -456,6 +632,7 @@ class Ventana(QMainWindow):
         if not hasattr(self, "p"):
             return
         d = self.datos
+        self._sync_mes()
         partes = []
         for k, nombre in core.NOMBRES.items():
             partes.append(f"<span style='color:{'#4ade80' if k in d.fuentes else '#8a8984'}'>"
@@ -466,6 +643,67 @@ class Ventana(QMainWindow):
         for fn_ in (self.pg_resumen, self.pg_oper, self.pg_recep, self.pg_lotes, self.pg_acopio, self.pg_leyes, self.pg_rec,
                     self.pg_filt, self.pg_p80, self.pg_reac, self.pg_conc):
             fn_(R)
+        self._comp_sucio = True
+        self._comp_si_visible()
+
+    def _comp_si_visible(self):
+        if self.tabs.currentWidget() is self.p["comp"] and self._comp_sucio and self.datos.meses_disponibles():
+            self._comp_sucio = False
+            self.pg_comp()
+        elif self.tabs.currentWidget() is self.p["comp"] and not self.datos.meses_disponibles():
+            self.pg_comp()
+
+    def pg_comp(self, *_):
+        pg, d = self.p["comp"], self.datos
+        pg.limpiar()
+        meses = d.meses_disponibles()
+        sel = d.mes_sel
+        filas, datos = [], []
+        av = lambda real, plan_: real / plan_ * 100 if (plan_ and real is not None) else None
+        try:
+            for ym in meses:
+                d.mes_sel = ym
+                Rm = core.calcular(d, self.plan_de(ym))
+                K, pl = Rm.K, Rm.plan
+                hay_m = K["molido"] > 0
+                datos.append((core.MESES[ym[1] - 1] + "-" + str(ym[0])[2:], av(K["molido"], pl["molienda"]) if hay_m else None,
+                              av(K["dry"], K["dmt_plan"]) if K["dry"] else None,
+                              av(K["cu_filt"], K["cu_plan"]) if K["cu_filt"] else None))
+                filas.append((core.nombre_mes(ym).capitalize(), f"{K['dias_transc']} de {pl['dias']}",
+                              fn(K["molido"], 0) if hay_m else "", fn(pl["molienda"], 0), fn(av(K["molido"], pl["molienda"]), 1, " %") if hay_m else "",
+                              fn(K["cab"], 3), fn(pl["ley"], 2),
+                              fn(K["dry"], 1) if K["dry"] else "", fn(K["dmt_plan"], 1), fn(av(K["dry"], K["dmt_plan"]), 1, " %") if K["dry"] else "",
+                              fn(K["conc"], 2), fn(pl["ley_conc"], 1),
+                              fn(K["cu_filt"], 1) if K["cu_filt"] else "", fn(K["cu_plan"], 1), fn(av(K["cu_filt"], K["cu_plan"]), 1, " %") if K["cu_filt"] else "",
+                              fn(K["rec_bm"], 1), fn(K["rec_leyes"], 1), fn(pl["rec"], 1)))
+        finally:
+            d.mes_sel = sel
+            d.consolidar()
+        pg.llenar(["Mes", "Días con registro", "Molienda (t)", "Plan molienda", "Avance", "Ley cab. CuT %", "Plan ley cab.",
+                   "Conc. seco (DMT)", "Plan DMT", "Avance", "Ley conc. %", "Plan ley conc.",
+                   "Cu fino filtrado (t)", "Plan Cu fino", "Avance", "Rec. balance %", "Rec. leyes %", "Plan rec. %"], filas)
+        ax = pg.fig.add_subplot(111)
+        if not datos:
+            vacio(ax, "Cargue datos de uno o más meses para compararlos")
+            pg.dibujar()
+            return
+        import numpy as np
+        x = np.arange(len(datos))
+        w = 0.26
+        for k, (nom, col) in enumerate((("Molienda", BLUE), ("Concentrado seco", ORANGE), ("Cu fino filtrado", AQUA))):
+            vals = [r[1 + k] for r in datos]
+            ax.bar(x + (k - 1) * w, [v or 0 for v in vals], w, color=col, label=nom)
+            for xi, v in zip(x, vals):
+                if v:
+                    ax.text(xi + (k - 1) * w, v + 1, f"{v:.0f}", ha="center", fontsize=7, color=INK2)
+        ax.axhline(100, color=PLAN, lw=1.2, ls=(0, (5, 3)))
+        ax.set_xticks(x)
+        ax.set_xticklabels([r[0] for r in datos])
+        ax.set_ylabel("% del plan de cada mes")
+        ax.set_title("Cumplimiento contra plan por mes")
+        ax.legend(loc="upper left", fontsize=8, ncol=3)
+        ax.grid(axis="x", visible=False)
+        pg.dibujar()
 
     # turnos con datos hasta el último día registrado
     def turnos_vis(self, R):
@@ -917,8 +1155,8 @@ class Ventana(QMainWindow):
         pg.limpiar()
         axs = pg.fig.subplots(3, 1)
         filas = []
-        ro = [p for p in d.p80_ro]
-        cn = [p for p in d.p80_cn]
+        ro = list(R.p80_ro)
+        cn = list(R.p80_cn)
 
         def serie(a, lista, clave, color, titulo, objetivo=None, txt=""):
             pts = [(i, p[clave]) for i, p in enumerate(lista) if p[clave] is not None]
@@ -1232,10 +1470,12 @@ class Ventana(QMainWindow):
     def exportar(self):
         if not self.R:
             return
-        ruta, _ = QFileDialog.getSaveFileName(self, "Guardar informe", "PSD_Reportabilidad.xlsx", "Excel (*.xlsx)")
+        ruta, _ = QFileDialog.getSaveFileName(self, "Guardar informe",
+            "PSD_Reportabilidad" + (f"_{core.clave_mes(self.datos.mes)}" if self.datos.mes else "") + ".xlsx", "Excel (*.xlsx)")
         if not ruta:
             return
         from openpyxl import Workbook
+        self.pg_comp()
         R, K = self.R, self.R.K
         wb = Workbook()
         ws = wb.active
@@ -1245,7 +1485,7 @@ class Ventana(QMainWindow):
         for i in range(pg.rowCount()):
             ws.append([pg.item(i, j).text() for j in range(pg.columnCount())])
         for nombre, pagina in (("Operación", "oper"), ("Recepción", "recep"), ("Lotes recibidos", "lotes"), ("Acopio", "acopio"), ("Leyes", "leyes"), ("Recuperación", "rec"),
-                               ("Filtrado lotes", "filt"), ("P80", "p80"), ("Reactivos", "reac"), ("Conciliación", "conc")):
+                               ("Filtrado lotes", "filt"), ("P80", "p80"), ("Reactivos", "reac"), ("Conciliación", "conc"), ("Comparación de meses", "comp")):
             t = self.p[pagina].tabla
             if t.columnCount() == 0:
                 continue

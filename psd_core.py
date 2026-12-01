@@ -138,6 +138,13 @@ def leer_registro(ws):
     return lotes, camiones
 
 
+MENSUALES = ("jefe", "control", "p80", "oficial")
+
+
+def _ym(f):
+    return (f.year, f.month)
+
+
 def _semana(f):
     return f - dt.timedelta(days=f.weekday())
 
@@ -153,6 +160,7 @@ class Datos:
         self.codigos_raros = []
         self.avisos_cons = []
         self.mes = None
+        self.mes_sel = None               # mes elegido por el usuario (None = el más reciente con molienda)
         self.log_txt = {}                 # ID de muestra (texto) -> ley, para códigos antiguos que no son Met-N
         self.log_en_recepcion = False     # las leyes salen de la copia del Log dentro del archivo de recepción
         self.reg_lotes = {}               # lotes de Registro-Lotes (mina)
@@ -167,6 +175,7 @@ class Datos:
         self.p80_ro = []                  # P80 rougher
         self.p80_cn = []                  # P80 concentrado
         self.fuentes = {}                 # tipo -> nombre de archivo
+        self.ult_meses = {}               # tipo -> meses que trajo el último archivo cargado de ese tipo
         self.avisos = []
 
     # -- carga ---------------------------------------------------------------
@@ -175,21 +184,58 @@ class Datos:
         tipo = tipo_archivo(wb)
         if tipo is None:
             raise ValueError("No reconozco este archivo: hojas = " + ", ".join(wb.sheetnames[:6]))
-        self._limpiar(tipo)        # cargar un archivo REEMPLAZA lo anterior de su mismo tipo (sin duplicar)
-        {"log": self._log, "control": self._control, "jefe": self._jefe, "recepcion": self._recepcion,
-         "p80": self._p80, "oficial": self._oficial}[tipo](wb)
+        if tipo in MENSUALES:
+            t = Datos()                      # se lee aparte y se fusiona POR MES: no borra los demás meses
+            {"control": t._control, "jefe": t._jefe, "p80": t._p80, "oficial": t._oficial}[tipo](wb)
+            self._fusionar(t, tipo)
+            self.ult_meses[tipo] = meses_de_tipo(t, tipo)
+        else:
+            {"log": self._log, "recepcion": self._recepcion}[tipo](wb)
         self.fuentes[tipo] = ruta.replace("\\", "/").split("/")[-1]
         return tipo
 
-    def _limpiar(self, tipo):
-        """Borra solo los datos de este tipo de archivo. Log, Control y Recepción ya se reasignan al leerlos."""
-        if tipo == "p80":
-            self.p80_ro, self.p80_cn = [], []
-        elif tipo == "oficial":
-            self.oficial = []
-        elif tipo == "jefe":
-            self.dias.clear()
-            self.turnos.clear()
+    # -- meses ---------------------------------------------------------------
+    def _fusionar(self, t, tipo):
+        """Incorpora lo leído en `t`; los meses que trae el archivo REEMPLAZAN a los ya cargados (sin duplicar)."""
+        ok = lambda f: f is not None and f.year >= 2020
+        if tipo == "jefe":
+            meses = {_ym(f) for (f, _) in t.turnos if ok(f)} | {_ym(f) for f in t.dias if ok(f)}
+            for k in [k for k in self.turnos if _ym(k[0]) in meses]:
+                del self.turnos[k]
+            for k in [k for k in self.dias if _ym(k) in meses]:
+                del self.dias[k]
+            for k, v in t.turnos.items():
+                if ok(k[0]):
+                    self.turnos[k].update(v)
+            for k, v in t.dias.items():
+                if ok(k):
+                    self.dias[k].update(v)
+        elif tipo == "control":
+            meses = {_ym(a["fecha"]) for a in t.asignacion if ok(a["fecha"])}
+            self.asignacion = [a for a in self.asignacion if _ym(a["fecha"]) not in meses] + \
+                              [a for a in t.asignacion if ok(a["fecha"])]
+            self.codigos_raros = [c for c in self.codigos_raros if _ym(c[0]) not in meses] + \
+                                 [c for c in t.codigos_raros if ok(c[0])]
+        else:
+            for att in (("p80_ro", "p80_cn") if tipo == "p80" else ("oficial",)):
+                nuevo = [x for x in getattr(t, att) if ok(x["fecha"])]
+                meses = {_ym(x["fecha"]) for x in nuevo}
+                setattr(self, att, [x for x in getattr(self, att) if _ym(x["fecha"]) not in meses] + nuevo)
+
+    def meses_disponibles(self):
+        """Meses (año, mes) con datos de turnos, muestras, filtrado o P80, del más antiguo al más reciente."""
+        m = set()
+        for (f, t), x in self.turnos.items():
+            if x.get("molido_jt") and f.year >= 2020:
+                m.add(_ym(f))
+        for a in self.asignacion:
+            if any(a[k] for k in ("cab", "conc", "rel")):
+                m.add(_ym(a["fecha"]))
+        m |= _filtrar_oficial(self.oficial)
+        for lst in (self.p80_ro, self.p80_cn):
+            for p in lst:
+                m.add(_ym(p["fecha"]))
+        return sorted(m)
 
     # -- Reporte Jefe de Turno ---------------------------------------------
     def _jefe(self, wb):
@@ -385,6 +431,8 @@ class Datos:
             fr = [c["fecha"] for c in self.reg_camiones if c["fecha"]] + [i["fecha"] for i in self.interno]
             base = max(fr) if fr else None
         self.mes = (base.year, base.month) if base else None
+        if self.mes_sel and self.mes_sel in self.meses_disponibles():
+            self.mes = self.mes_sel
         enmes = lambda f: self.mes is None or (f.year, f.month) == self.mes
         for x in self.turnos.values():
             for k in ("cab_cut", "cab_cus", "conc_cut", "conc_cus", "rel_cut", "rel_cus",
@@ -758,7 +806,7 @@ def calcular(d, plan=None):
     R.K = K
 
     # --- series diarias
-    dias = sorted({r["fecha"] for r in filas} | {l["fecha"] for l in lotes} | set(d.dias))
+    dias = sorted({r["fecha"] for r in filas} | {l["fecha"] for l in lotes} | {f for f in d.dias if d.mes is None or _ym(f) == d.mes})
     D = []
     cum_cu_alim = cum_cu_filt = 0.0
     for f in dias:
@@ -789,7 +837,9 @@ def calcular(d, plan=None):
                 R.issues.append(("baja", "Filtrado: Jefe de Turno ≠ oficial (se usa el oficial)",
                                  f"{fmt_fecha(r['fecha'])}: Jefe de Turno {fx(r['wet_jt'], 2)} t vs Filtrado V-S humedad {fx(r['wet'], 2)} t húmedas"))
     # --- P80
-    for nombre, lista in (("rougher", d.p80_ro), ("concentrado", d.p80_cn)):
+    mm = lambda l: [p for p in l if d.mes is None or _ym(p["fecha"]) == d.mes]
+    R.p80_ro, R.p80_cn = mm(d.p80_ro), mm(d.p80_cn)
+    for nombre, lista in (("rougher", R.p80_ro), ("concentrado", R.p80_cn)):
         fuera = [p for p in lista if p["p80"] is None]
         if fuera:
             R.issues.append(("baja", f"P80 {nombre} fuera de rango",
@@ -1096,3 +1146,185 @@ def publicar_datos(carpeta, ruta, tipo, forzar=False):
         json.dump(meta, fh, ensure_ascii=False, indent=1)
     os.replace(mp + ".tmp", mp)
     return "publicado", None
+
+
+# ---------------------------------------------------------------- bases mensuales
+# Una base por mes en <carpeta compartida>/bases/AAAA-MM.json. Cada tipo de archivo mensual
+# (jefe, control, p80, oficial) ocupa su propia sección, así que dos personas que suben
+# archivos distintos del mismo mes no se pisan. El plan del mes va en la misma base.
+def _json_default(o):
+    if isinstance(o, dt.datetime):
+        return {"__dt": o.isoformat()}
+    if isinstance(o, dt.date):
+        return {"__d": o.isoformat()}
+    raise TypeError(type(o))
+
+
+def _json_hook(o):
+    if "__d" in o:
+        return dt.date.fromisoformat(o["__d"])
+    if "__dt" in o:
+        return dt.datetime.fromisoformat(o["__dt"])
+    return o
+
+
+def clave_mes(ym):
+    return f"{ym[0]:04d}-{ym[1]:02d}"
+
+
+def mes_de_clave(txt):
+    a, b = txt.split("-")
+    return int(a), int(b)
+
+
+def nombre_mes(ym):
+    n = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+         "septiembre", "octubre", "noviembre", "diciembre"][ym[1] - 1]
+    return f"{n} {ym[0]}"
+
+
+def meses_de_tipo(d, tipo):
+    if tipo == "jefe":
+        cons = ("cab_cut", "cab_cus", "conc_cut", "conc_cus", "rel_cut", "rel_cus", "met_cab", "met_conc", "met_rel")
+        return sorted({_ym(f) for (f, _), x in d.turnos.items()
+                       if f.year >= 2020 and any(k not in cons for k in x)} | {_ym(f) for f in d.dias if f.year >= 2020})
+    if tipo == "control":
+        return sorted({_ym(a["fecha"]) for a in d.asignacion
+                       if a["fecha"].year >= 2020 and any(a[k] for k in ("cab", "conc", "rel"))})
+    if tipo == "p80":
+        return sorted({_ym(p["fecha"]) for p in d.p80_ro + d.p80_cn})
+    return sorted(_filtrar_oficial(d.oficial))
+
+
+def _filtrar_oficial(oficial, minimo=1.0):
+    """Meses del filtrado oficial con al menos `minimo` t húmedas (descarta filas sueltas con fecha errónea)."""
+    tot = defaultdict(float)
+    for o in oficial:
+        if o["fecha"].year >= 2020:
+            tot[_ym(o["fecha"])] += o["wet"] or 0
+    return {m for m, v in tot.items() if v >= minimo}
+
+
+def seccion_mes(d, tipo, ym):
+    """Lo que el tipo de archivo `tipo` aporta al mes `ym`, en estructuras simples (serializables)."""
+    en = lambda f: _ym(f) == ym
+    if tipo == "jefe":
+        cons = ("cab_cut", "cab_cus", "conc_cut", "conc_cus", "rel_cut", "rel_cus", "met_cab", "met_conc", "met_rel")
+        ts = []
+        for (f, t), x in d.turnos.items():
+            y = {k: v for k, v in x.items() if k not in cons}
+            if en(f) and y:
+                ts.append([f, t, y])
+        return dict(turnos=ts, dias=[[f, dict(x)] for f, x in d.dias.items() if en(f)])
+    if tipo == "control":
+        return dict(asignacion=[dict(a) for a in d.asignacion if en(a["fecha"])],
+                    raros=[list(c) for c in d.codigos_raros if en(c[0])])
+    if tipo == "p80":
+        return dict(p80_ro=[p for p in d.p80_ro if en(p["fecha"])], p80_cn=[p for p in d.p80_cn if en(p["fecha"])])
+    return dict(oficial=[o for o in d.oficial if en(o["fecha"])])
+
+
+def _aplicar_seccion(d, tipo, sec):
+    t = Datos()
+    if tipo == "jefe":
+        for f, tu, x in sec.get("turnos", []):
+            t.turnos[(f, tu)].update(x)
+        for f, x in sec.get("dias", []):
+            t.dias[f].update(x)
+    elif tipo == "control":
+        t.asignacion = sec.get("asignacion", [])
+        t.codigos_raros = [tuple(c) for c in sec.get("raros", [])]
+    elif tipo == "p80":
+        t.p80_ro, t.p80_cn = sec.get("p80_ro", []), sec.get("p80_cn", [])
+    else:
+        t.oficial = sec.get("oficial", [])
+    d._fusionar(t, tipo)
+
+
+def carpeta_bases(carpeta):
+    import os
+    return os.path.join(carpeta, "bases")
+
+
+def _ruta_base(carpeta, ym):
+    import os
+    return os.path.join(carpeta_bases(carpeta), clave_mes(ym) + ".json")
+
+
+def leer_base(carpeta, ym):
+    import os, json
+    r = _ruta_base(carpeta, ym)
+    if not os.path.isfile(r):
+        return {}
+    try:
+        with open(r, encoding="utf-8") as fh:
+            return json.load(fh, object_hook=_json_hook)
+    except Exception:
+        return {}
+
+
+def _escribir_base(carpeta, ym, base):
+    import os, json
+    os.makedirs(carpeta_bases(carpeta), exist_ok=True)
+    r = _ruta_base(carpeta, ym)
+    with open(r + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(base, fh, ensure_ascii=False, default=_json_default)
+    os.replace(r + ".tmp", r)
+
+
+def publicar_bases(d, carpeta, tipo, archivo="", planes=None, meses=None):
+    """Reparte lo cargado de `tipo` por mes y actualiza solo esa sección en la base de cada mes.
+    Devuelve la lista de meses escritos."""
+    out = []
+    for ym in (meses if meses is not None else meses_de_tipo(d, tipo)):
+        base = leer_base(carpeta, ym)
+        base.setdefault("secciones", {})[tipo] = seccion_mes(d, tipo, ym)
+        base.setdefault("meta", {})[tipo] = {"archivo": archivo, "por": usuario_actual(), "cargado": ahora_iso()}
+        if planes and clave_mes(ym) in planes:
+            base["plan"] = planes[clave_mes(ym)]
+        _escribir_base(carpeta, ym, base)
+        out.append(ym)
+    return out
+
+
+def guardar_plan_base(carpeta, ym, plan):
+    base = leer_base(carpeta, ym)
+    if not base:
+        return
+    base["plan"] = dict(plan)
+    base["plan_por"] = usuario_actual()
+    _escribir_base(carpeta, ym, base)
+
+
+def bases_compartidas(carpeta):
+    """{(año, mes): meta} de las bases publicadas."""
+    import os
+    r = carpeta_bases(carpeta)
+    out = {}
+    if os.path.isdir(r):
+        for f in sorted(os.listdir(r)):
+            if f.endswith(".json") and len(f) == 12:
+                try:
+                    ym = mes_de_clave(f[:7])
+                except ValueError:
+                    continue
+                out[ym] = leer_base(carpeta, ym).get("meta", {})
+    return out
+
+
+def cargar_bases(d, carpeta, meses=None):
+    """Carga en `d` las bases publicadas (todas, o solo `meses`). Devuelve ({mes: plan}, [(tipo, meta)])."""
+    planes, metas = {}, []
+    for ym in bases_compartidas(carpeta):
+        if meses and ym not in meses:
+            continue
+        base = leer_base(carpeta, ym)
+        for tipo, sec in base.get("secciones", {}).items():
+            if tipo in MENSUALES:
+                _aplicar_seccion(d, tipo, sec)
+                m = base.get("meta", {}).get(tipo, {})
+                metas.append((tipo, m))
+                d.fuentes[tipo] = f"{m.get('archivo') or tipo} (compartido)"
+        if base.get("plan"):
+            planes[clave_mes(ym)] = base["plan"]
+    return planes, metas
