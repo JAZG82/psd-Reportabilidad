@@ -243,6 +243,14 @@ class Ventana(QMainWindow):
         b = QPushButton("Abrir carpeta…")
         b.clicked.connect(self.abrir_carpeta)
         top.addWidget(b)
+        b = QPushButton("Carpetas de origen…")
+        b.setToolTip("Defina una vez la carpeta (p. ej. sincronizada con SharePoint) donde está cada tipo de planilla")
+        b.clicked.connect(self.configurar_origenes)
+        top.addWidget(b)
+        b = QPushButton("Actualizar desde origen")
+        b.setToolTip("Carga las planillas nuevas o modificadas de las carpetas de origen")
+        b.clicked.connect(lambda: self.actualizar_origen(True))
+        top.addWidget(b)
         b = QPushButton("Limpiar")
         b.clicked.connect(self.limpiar)
         top.addWidget(b)
@@ -387,6 +395,102 @@ class Ventana(QMainWindow):
             self.cargar([os.path.join(c, f) for f in sorted(os.listdir(c))
                          if f.lower().endswith((".xlsx", ".xlsm")) and not f.startswith("~$")])
 
+    # -- Carpetas de origen (una por tipo de planilla) --------------------------
+    def _origenes(self):
+        import json
+        try:
+            o = json.loads(str(self._c().value("origenes", "{}")) or "{}")
+        except Exception:
+            o = {}
+        return {t: c for t, c in o.items() if t in core.NOMBRES and c}
+
+    def configurar_origenes(self):
+        import json
+        from PySide6.QtWidgets import QDialog, QGridLayout, QLineEdit, QDialogButtonBox
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Carpetas de origen")
+        dlg.resize(760, 300)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel(
+            "Indique la carpeta donde está cada tipo de planilla (puede ser una carpeta de SharePoint sincronizada con OneDrive).\n"
+            "Log y Recepción: se usa el archivo más reciente. Jefe de Turno, Control de Muestras, P80 y Filtrado: se leen todos los "
+            "archivos de la carpeta (un mes por archivo, o varios)."))
+        g = QGridLayout()
+        v.addLayout(g)
+        act = self._origenes()
+        edits = {}
+        for i, (t, nombre) in enumerate(core.NOMBRES.items()):
+            g.addWidget(QLabel(nombre), i, 0)
+            e = QLineEdit(act.get(t, ""))
+            e.setPlaceholderText("(sin definir)")
+            g.addWidget(e, i, 1)
+            edits[t] = e
+            b = QPushButton("Examinar…")
+
+            def elegir(_=False, e=e, nombre=nombre):
+                d = QFileDialog.getExistingDirectory(self, f"Carpeta de {nombre}", e.text() or os.path.expanduser("~"))
+                if d:
+                    e.setText(d)
+            b.clicked.connect(elegir)
+            g.addWidget(b, i, 2)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        nuevo = {t: e.text().strip() for t, e in edits.items() if e.text().strip()}
+        self._c().setValue("origenes", json.dumps(nuevo))
+        self.__dict__["_vistos"] = {}
+        if nuevo and QMessageBox.question(self, "Carpetas de origen", "Guardado. ¿Cargar ahora las planillas de esas carpetas?") == QMessageBox.Yes:
+            self.actualizar_origen(True)
+
+    def actualizar_origen(self, avisar=True):
+        org = self._origenes()
+        if not org:
+            if avisar:
+                QMessageBox.information(self, "Carpetas de origen", "Primero defina las carpetas con «Carpetas de origen…».")
+            return False
+        vistos = self.__dict__.setdefault("_vistos", {})
+        cargados, problemas, nuevos = [], [], 0
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for tipo, carpeta in org.items():
+                if not os.path.isdir(carpeta):
+                    problemas.append(f"{core.NOMBRES[tipo]}: la carpeta no existe o no está disponible ({carpeta})")
+                    continue
+                fs = sorted((os.path.join(carpeta, f) for f in os.listdir(carpeta)
+                             if f.lower().endswith((".xlsx", ".xlsm")) and not f.startswith("~$")), key=os.path.getmtime)
+                if tipo not in core.MENSUALES:
+                    fs = fs[-1:]               # Log y Recepción: solo el más reciente
+                if not fs:
+                    problemas.append(f"{core.NOMBRES[tipo]}: no hay planillas en {carpeta}")
+                for r in fs:
+                    mt = os.path.getmtime(r)
+                    if vistos.get(r) == mt:
+                        continue
+                    try:
+                        t = self.datos.cargar(r)
+                    except Exception as ex:
+                        problemas.append(f"{os.path.basename(r)}: {ex}")
+                        continue
+                    vistos[r] = mt
+                    nuevos += 1
+                    cargados.append((r, t))
+                    if t != tipo:
+                        problemas.append(f"{os.path.basename(r)} se reconoció como «{core.NOMBRES[t]}» pero está en la carpeta de «{core.NOMBRES[tipo]}»")
+            self._comp_sucio = True
+            self.refrescar()
+        finally:
+            QApplication.restoreOverrideCursor()
+        if problemas and avisar:
+            QMessageBox.warning(self, "Carpetas de origen", "\n".join(problemas))
+        if cargados:
+            self.publicar(cargados)
+        self.statusBar().showMessage(
+            f"Origen: {nuevos} planilla(s) nueva(s) o modificada(s) cargada(s)" if nuevos else "Origen: sin cambios desde la última carga")
+        return bool(org)
+
     # -- Datos compartidos ---------------------------------------------------
     def carpeta_compartida(self):
         cfg = self.__dict__.setdefault("_cfg", QSettings("LuxMinerals", "PSD_Reportabilidad", self))
@@ -438,6 +542,9 @@ class Ventana(QMainWindow):
             f"{c[8:10]}-{c[5:7]}-{c[2:4]} {c[11:16]}")
 
     def _auto_compartidos(self):
+        if not self.datos.fuentes and self._origenes():
+            self.actualizar_origen(False)      # primero las carpetas de origen propias
+            return
         if not self.datos.fuentes and self.carpeta_compartida():
             self.cargar_compartidos(False)
 
@@ -492,6 +599,7 @@ class Ventana(QMainWindow):
             self.publicar(cargados)
 
     def limpiar(self):
+        self.__dict__["_vistos"] = {}
         self.datos = core.Datos()
         self._mes_manual = False
         self._comp_sucio = True

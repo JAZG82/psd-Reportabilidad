@@ -85,3 +85,7 @@ Toda la ventana usa tema oscuro (letras blancas sobre fondo oscuro). Semáforo �
 - Log de Muestras y Recepción siguen publicándose en `datos/`.
 - La pestaña **Comparación de meses** resume cada mes contra su plan.
 - La ventana se puede achicar libremente (las barras de botones se desplazan).
+
+## Carpetas de origen
+
+**Carpetas de origen…** guarda (una vez por equipo) la carpeta de cada tipo de planilla; pueden ser carpetas de SharePoint sincronizadas con OneDrive. **Actualizar desde origen** carga lo nuevo o modificado: Log y Recepción usan el archivo más reciente; Jefe de Turno, Control de Muestras, P80 y Filtrado leen todos los archivos de su carpeta. Al abrir el programa se actualiza solo si hay carpetas definidas. Lo cargado se publica en la carpeta compartida como siempre.
