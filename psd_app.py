@@ -8,7 +8,7 @@ import os
 import sys
 import datetime as dt
 
-from PySide6.QtCore import Qt, QTimer, QSettings, QUrl, QDate
+from PySide6.QtCore import Qt, QTimer, QSettings, QUrl, QDate, QThread, Signal, QEventLoop
 from PySide6.QtGui import QColor, QFont, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QComboBox,
@@ -221,6 +221,66 @@ def vacio(ax, msg="Sin datos cargados para este gráfico"):
 
 
 # ---------------------------------------------------------------- ventana
+LIMITE_MB_ARCHIVO = 40          # planillas más pesadas se omiten con aviso
+LIMITE_MEMORIA_GB = 3.0         # si la lectura supera esto se aborta ese archivo
+
+
+def _rss_gb():
+    try:
+        import resource
+        v = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return v / (1024 ** 3 if sys.platform == "darwin" else 1024 ** 2)
+    except Exception:
+        return 0.0
+
+
+def _log_carga(txt):
+    try:
+        d = os.path.join(os.path.expanduser("~"), ".psd_reportabilidad")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "carga.log"), "a", encoding="utf-8") as fh:
+            fh.write(dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S ") + txt + "\n")
+    except Exception:
+        pass
+
+
+class _Abortar(BaseException):
+    """Se inyecta en el hilo de lectura para cortarla (no es Exception: los try/except de openpyxl no la atrapan)."""
+
+
+class _HiloCarga(QThread):
+    """Lee las planillas en segundo plano para que la ventana no se congele."""
+    progreso = Signal(int, str)
+
+    def __init__(self, datos, rutas, parent=None):
+        super().__init__(parent)
+        self.datos, self.rutas = datos, rutas
+        self.ok, self.err = [], []
+        self.cancelar = False
+        self.tid = None
+
+    def run(self):
+        import threading, time
+        self.tid = threading.get_ident()
+        for i, r in enumerate(self.rutas):
+            if self.cancelar:
+                break
+            nombre = os.path.basename(r)
+            self.progreso.emit(i, nombre)
+            t0 = time.time()
+            try:
+                mb = os.path.getsize(r) / 1e6
+                if mb > LIMITE_MB_ARCHIVO:
+                    raise ValueError(f"pesa {mb:.0f} MB (límite {LIMITE_MB_ARCHIVO} MB); no se leyó")
+                _log_carga(f"leyendo {r} ({mb:.1f} MB)")
+                self.ok.append((r, self.datos.cargar(r)))
+                _log_carga(f"  ok en {time.time() - t0:.1f} s")
+            except BaseException as ex:
+                self.err.append(f"{nombre}: " + ("lectura cortada por exceso de memoria" if isinstance(ex, _Abortar)
+                                                 else (str(ex) or type(ex).__name__)))
+                _log_carga(f"  ERROR {type(ex).__name__}: {ex}")
+
+
 class Ventana(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -452,7 +512,7 @@ class Ventana(QMainWindow):
                 QMessageBox.information(self, "Carpetas de origen", "Primero defina las carpetas con «Carpetas de origen…».")
             return False
         vistos = self.__dict__.setdefault("_vistos", {})
-        cargados, problemas, nuevos = [], [], 0
+        problemas, pendientes = [], []          # pendientes: (ruta, tipo esperado, mtime)
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             for tipo, carpeta in org.items():
@@ -460,29 +520,47 @@ class Ventana(QMainWindow):
                     problemas.append(f"{core.NOMBRES[tipo]}: la carpeta no existe o no está disponible ({carpeta})")
                     continue
                 fs = sorted((os.path.join(carpeta, f) for f in os.listdir(carpeta)
-                             if f.lower().endswith((".xlsx", ".xlsm")) and not f.startswith("~$")), key=os.path.getmtime)
-                if tipo not in core.MENSUALES:
-                    fs = fs[-1:]               # Log y Recepción: solo el más reciente
-                if not fs:
-                    problemas.append(f"{core.NOMBRES[tipo]}: no hay planillas en {carpeta}")
+                             if f.lower().endswith((".xlsx", ".xlsm")) and not f.startswith("~$")),
+                            key=os.path.getmtime, reverse=True)
+                elegidos, revisados = [], 0
                 for r in fs:
                     mt = os.path.getmtime(r)
                     if vistos.get(r) == mt:
+                        if tipo not in core.MENSUALES:
+                            break                      # el más reciente ya está cargado
                         continue
+                    revisados += 1
+                    if revisados > 60:
+                        problemas.append(f"{core.NOMBRES[tipo]}: demasiadas planillas en la carpeta; se revisaron las 60 más recientes")
+                        break
                     try:
-                        t = self.datos.cargar(r)
+                        t, _h = core.tipo_de_archivo(r)       # apertura liviana
                     except Exception as ex:
-                        problemas.append(f"{os.path.basename(r)}: {ex}")
+                        problemas.append(f"{os.path.basename(r)}: no se pudo abrir ({ex})")
                         continue
-                    vistos[r] = mt
-                    nuevos += 1
-                    cargados.append((r, t))
                     if t != tipo:
-                        problemas.append(f"{os.path.basename(r)} se reconoció como «{core.NOMBRES[t]}» pero está en la carpeta de «{core.NOMBRES[tipo]}»")
-            self._comp_sucio = True
-            self.refrescar()
+                        continue                           # no es de este tipo: se ignora sin leerla
+                    elegidos.append((r, tipo, mt))
+                    if tipo not in core.MENSUALES:
+                        break                              # Log / Recepción: solo la más reciente
+                if not elegidos and not any(vistos.get(r) for r in fs):
+                    problemas.append(f"{core.NOMBRES[tipo]}: no hay planillas de este tipo en {carpeta}")
+                pendientes += sorted(elegidos, key=lambda x: x[2])
         finally:
             QApplication.restoreOverrideCursor()
+        if len(pendientes) > 25 and avisar and QMessageBox.question(
+                self, "Carpetas de origen",
+                f"Hay {len(pendientes)} planillas por leer; puede tardar varios minutos. ¿Continuar?") != QMessageBox.Yes:
+            return True
+        cargados, errores = self._leer([p[0] for p in pendientes], "Leyendo planillas de las carpetas de origen…")
+        ok = {r for r, _ in cargados}
+        for r, _t, mt in pendientes:
+            if r in ok:
+                vistos[r] = mt
+        problemas += errores
+        nuevos = len(cargados)
+        self._comp_sucio = True
+        self.refrescar()
         if problemas and avisar:
             QMessageBox.warning(self, "Carpetas de origen", "\n".join(problemas))
         if cargados:
@@ -578,21 +656,56 @@ class Ventana(QMainWindow):
         if pub:
             self.statusBar().showMessage("Publicado en la carpeta compartida: " + ", ".join(pub))
 
+    def _leer(self, rutas, titulo="Leyendo planillas…"):
+        """Carga `rutas` en segundo plano con barra de progreso. Devuelve (cargados, errores)."""
+        import ctypes
+        from PySide6.QtWidgets import QProgressDialog
+        if not rutas:
+            return [], []
+        hilo = _HiloCarga(self.datos, rutas, self)
+        dlg = QProgressDialog(titulo, "Cancelar", 0, len(rutas), self)
+        dlg.setWindowTitle("Cargando")
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(400)
+        dlg.setMinimumWidth(460)
+        bucle = QEventLoop()
+
+        def avance(i, nombre):
+            dlg.setValue(i)
+            dlg.setLabelText(f"{titulo}\n{i + 1} de {len(rutas)}: {nombre}")
+
+        def cancelar():
+            hilo.cancelar = True
+
+        excedida = []
+
+        def vigilar():                      # hilo vigilante (no depende del bucle de Qt)
+            import time
+            while hilo.isRunning() and not excedida:
+                if hilo.tid and _rss_gb() > LIMITE_MEMORIA_GB:
+                    excedida.append(1)      # corta la lectura del archivo en curso
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(hilo.tid), ctypes.py_object(_Abortar))
+                time.sleep(0.25)
+
+        hilo.progreso.connect(avance)
+        hilo.finished.connect(bucle.quit)
+        dlg.canceled.connect(cancelar)
+        import threading
+        hilo.start()
+        threading.Thread(target=vigilar, daemon=True).start()
+        bucle.exec()
+        hilo.wait()
+        dlg.close()
+        errores = list(hilo.err)
+        if excedida:
+            errores.append("Se cortó la lectura porque el programa superó "
+                           f"{LIMITE_MEMORIA_GB:.1f} GB de memoria; revise el último archivo (ver ~/.psd_reportabilidad/carga.log).")
+        return hilo.ok, errores
+
     def cargar(self, rutas, publicar=True):
-        errores = []
-        cargados = []
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            for r in rutas:
-                if not r.lower().endswith((".xlsx", ".xlsm")):
-                    continue
-                try:
-                    cargados.append((r, self.datos.cargar(r)))
-                except Exception as ex:  # archivo no reconocido o dañado
-                    errores.append(f"{os.path.basename(r)}: {ex}")
-            self.refrescar()
-        finally:
-            QApplication.restoreOverrideCursor()
+        rutas = [r for r in rutas if r.lower().endswith((".xlsx", ".xlsm"))]
+        cargados, errores = self._leer(rutas)
+        self.refrescar()
         if errores:
             QMessageBox.warning(self, "Archivos no cargados", "\n".join(errores))
         if publicar:

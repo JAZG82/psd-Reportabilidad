@@ -77,6 +77,15 @@ def tipo_archivo(wb):
     return None
 
 
+def tipo_de_archivo(ruta):
+    """(tipo, nombres de hojas) abriendo el libro en modo liviano; no lee las celdas (rápido incluso en archivos grandes)."""
+    wb = load_workbook(ruta, read_only=True)
+    try:
+        return tipo_archivo(wb), list(wb.sheetnames)
+    finally:
+        wb.close()
+
+
 NOMBRES = {
     "log": "Log de Muestras (leyes)",
     "control": "Control Muestras (asignación)",
@@ -180,10 +189,10 @@ class Datos:
 
     # -- carga ---------------------------------------------------------------
     def cargar(self, ruta):
-        wb = load_workbook(ruta, data_only=True, read_only=False)
-        tipo = tipo_archivo(wb)
+        tipo, hojas = tipo_de_archivo(ruta)           # apertura liviana: no lee el contenido
         if tipo is None:
-            raise ValueError("No reconozco este archivo: hojas = " + ", ".join(wb.sheetnames[:6]))
+            raise ValueError("No reconozco este archivo: hojas = " + ", ".join(hojas[:6]))
+        wb = load_workbook(ruta, data_only=True, read_only=False)
         if tipo in MENSUALES:
             t = Datos()                      # se lee aparte y se fusiona POR MES: no borra los demás meses
             {"control": t._control, "jefe": t._jefe, "p80": t._p80, "oficial": t._oficial}[tipo](wb)
