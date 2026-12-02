@@ -392,7 +392,7 @@ class Ventana(QMainWindow):
                 ("leyes", "Leyes", {"alto_fig": 6.2}), ("rec", "Recuperación", {}),
                 ("filt", "Filtrado", {}), ("p80", "P80", {"alto_fig": 6.2}),
                 ("reac", "Reactivos", {"alto_fig": 8.0}), ("conc", "Conciliación", {"con_fig": False, "estirar_ultima": True}),
-                ("comp", "Comparación de meses", {"alto_fig": 4.2, "reparto": (2, 3)})):
+                ("comp", "Comparación de meses", {"alto_fig": 6.4, "reparto": (3, 2)})):
             pg = Pagina(**kw)
             self.p[clave] = pg
             self.tabs.addTab(pg, titulo)
@@ -902,9 +902,14 @@ class Ventana(QMainWindow):
                 Rm = core.calcular(d, self.plan_de(ym))
                 K, pl = Rm.K, Rm.plan
                 hay_m = K["molido"] > 0
-                datos.append((core.MESES[ym[1] - 1] + "-" + str(ym[0])[2:], av(K["molido"], pl["molienda"]) if hay_m else None,
-                              av(K["dry"], K["dmt_plan"]) if K["dry"] else None,
-                              av(K["cu_filt"], K["cu_plan"]) if K["cu_filt"] else None))
+                rg = core.rango_plan_in(pl)
+                datos.append(dict(
+                    mes=core.MESES[ym[1] - 1] + "-" + str(ym[0])[2:],
+                    molido=K["molido"] if hay_m else None, p_molido=pl["molienda"],
+                    dry=K["dry"] or None, p_dry=K["dmt_plan"],
+                    cu=K["cu_filt"] or None, p_cu=K["cu_plan"],
+                    cab=K["cab"], cab_in=K["cab_in"],
+                    rec=K["rec_bm"], rec_in=K["rec_in_bm"], p_rec=pl["rec"], p_rec_in=rg))
                 filas.append((core.nombre_mes(ym).capitalize(), f"{K['dias_transc']} de {pl['dias']}",
                               fn(K["molido"], 0) if hay_m else "", fn(pl["molienda"], 0), fn(av(K["molido"], pl["molienda"]), 1, " %") if hay_m else "",
                               fn(K["cab"], 3), fn(pl["ley"], 2),
@@ -919,27 +924,65 @@ class Ventana(QMainWindow):
         pg.llenar(["Mes", "Días con registro", "Molienda (t)", "Plan molienda", "Avance", "Ley cab. CuT %", "Plan ley cab.",
                    "Conc. seco (DMT)", "Plan DMT", "Avance", "Ley conc. %", "Plan ley conc.",
                    "Cu fino filtrado (t)", "Plan Cu fino", "Avance", "Rec. balance %", "Rec. leyes %", "Plan rec. %", "Rec. Cu insoluble (balance) %", "Plan rec. Cu insoluble %"], filas)
-        ax = pg.fig.add_subplot(111)
         if not datos:
-            vacio(ax, "Cargue datos de uno o más meses para compararlos")
+            vacio(pg.fig.add_subplot(111), "Cargue datos de uno o más meses para compararlos")
             pg.dibujar()
             return
         import numpy as np
+        gs = pg.fig.add_gridspec(2, 6)
+        paneles = [pg.fig.add_subplot(gs[0, 0:2]), pg.fig.add_subplot(gs[0, 2:4]), pg.fig.add_subplot(gs[0, 4:6]),
+                   pg.fig.add_subplot(gs[1, 0:3]), pg.fig.add_subplot(gs[1, 3:6])]
         x = np.arange(len(datos))
-        w = 0.26
-        for k, (nom, col) in enumerate((("Molienda", BLUE), ("Concentrado seco", ORANGE), ("Cu fino filtrado", AQUA))):
-            vals = [r[1 + k] for r in datos]
-            ax.bar(x + (k - 1) * w, [v or 0 for v in vals], w, color=col, label=nom)
-            for xi, v in zip(x, vals):
-                if v:
-                    ax.text(xi + (k - 1) * w, v + 1, f"{v:.0f}", ha="center", fontsize=7, color=INK2)
-        ax.axhline(100, color=PLAN, lw=1.2, ls=(0, (5, 3)))
-        ax.set_xticks(x)
-        ax.set_xticklabels([r[0] for r in datos])
-        ax.set_ylabel("% del plan de cada mes")
-        ax.set_title("Cumplimiento contra plan por mes")
-        ax.legend(loc="upper left", fontsize=8, ncol=3)
-        ax.grid(axis="x", visible=False)
+        nombres = [r["mes"] for r in datos]
+        etiquetar = len(datos) <= 10
+
+        def barras(ax, claves, colores, etiquetas, titulo, dec, ylab=None, planes=None, ymin=None):
+            n = len(claves)
+            w = 0.8 / n
+            for k, (cl, col, et) in enumerate(zip(claves, colores, etiquetas)):
+                xs = x + (k - (n - 1) / 2) * w
+                vals = [r[cl] for r in datos]
+                ax.bar(xs, [v or 0 for v in vals], w * 0.92, color=col, label=et if n > 1 else None)
+                if etiquetar:
+                    for xi, v in zip(xs, vals):
+                        if v:
+                            ax.text(xi, v, f"{v:,.{dec}f}".replace(",", " ").replace(".", ","), ha="center", va="bottom",
+                                    fontsize=6.5, color=INK2)
+                if planes and planes[k]:
+                    for xi, r in zip(xs, datos):
+                        p = r[planes[k]]
+                        if p and r[cl]:          # el plan solo se marca en meses con dato real
+                            ax.hlines(p, xi - w * 0.46, xi + w * 0.46, color=PLAN, lw=1.6)
+            ax.set_xticks(x)
+            ax.set_xticklabels(nombres, fontsize=8)
+            ax.set_title(titulo, fontsize=9)
+            if ylab:
+                ax.set_ylabel(ylab, fontsize=8)
+            if ymin is not None:
+                ax.set_ylim(bottom=ymin)
+            ax.grid(axis="x", visible=False)
+            if n > 1:
+                ax.legend(fontsize=7.5, loc="upper left", ncol=2)
+
+        barras(paneles[0], ["molido"], [BLUE], ["Molienda"], "Molienda (t)", 0, planes=["p_molido"])
+        barras(paneles[1], ["dry"], [ORANGE], ["Concentrado seco"], "Concentrado seco producido (DMT)", 0, planes=["p_dry"])
+        barras(paneles[2], ["cu"], [AQUA], ["Cu fino"], "Cu fino filtrado (t)", 0, planes=["p_cu"])
+        barras(paneles[3], ["cab", "cab_in"], [C_REC, ORANGE], ["CuT", "Cu insoluble"],
+               "Ley de alimentación a molienda (%)", 2)
+        barras(paneles[4], ["rec", "rec_in"], [C_REC, ORANGE], ["CuT", "Cu insoluble"],
+               "Recuperación por balance de masa (%)", 1, planes=["p_rec", None], ymin=50)
+        # plan de recuperación del insoluble (rango o valor exacto) sobre sus barras
+        w = 0.4
+        for xi, r in zip(x, datos):
+            rg = r["p_rec_in"]
+            if rg and r["rec_in"]:
+                if rg[0] == rg[1]:
+                    paneles[4].hlines(rg[0], xi, xi + w * 0.92, color=PLAN, lw=1.6)
+                else:
+                    paneles[4].fill_between([xi, xi + w * 0.92], rg[0], rg[1], color=PLAN, alpha=0.35, lw=0)
+        paneles[4].plot([], [], color=PLAN, lw=1.6, label="Plan")
+        paneles[4].legend(fontsize=7.5, loc="upper left", ncol=3)
+        pg.fig.suptitle("Comparación de meses  ·  marca gris = plan de cada mes", fontsize=9, color=INK2)
         pg.dibujar()
 
     # turnos con datos hasta el último día registrado
