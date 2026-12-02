@@ -355,14 +355,16 @@ class Ventana(QMainWindow):
                 ("ley", "Ley cabeza", 0, 10, 2, 1.14, " %"),
                 ("rec", "Recuperación", 0, 100, 1, 77, " %"),
                 ("ley_conc", "Ley concentrado", 0, 40, 1, 23, " %"),
-                ("rec_in", "Rec. Cu insoluble", 0, 100, 1, 0, " %")):
+                ("rec_in_min", "Rec. Cu insoluble: desde", 0, 100, 1, 0, " %"),
+                ("rec_in_max", "hasta", 0, 100, 1, 0, " %")):
             pl.addWidget(QLabel(rot))
             s = QDoubleSpinBox()
             s.setRange(vmin, vmax)
             s.setDecimals(dec)
-            if clave == "rec_in":
-                s.setSpecialValueText("sin plan")
-                s.setToolTip("Plan mensual de recuperación del Cu insoluble (CuT − CuS). 0 = sin plan definido")
+            if clave.startswith("rec_in"):
+                s.setSpecialValueText("—")
+                s.setToolTip("Plan mensual de recuperación del Cu insoluble (CuT − CuS). Rango: desde–hasta. "
+                             "Valor exacto: use solo uno de los dos (o el mismo en ambos). «—» = sin plan")
             s.setValue(val)
             s.setSuffix(suf)
             s.setGroupSeparatorShown(True)
@@ -741,10 +743,19 @@ class Ventana(QMainWindow):
         """Plan guardado del mes; si no tiene, hereda el del mes anterior con plan (sin guardarlo)."""
         import calendar
         k = core.clave_mes(ym)
+
+        def lim(p):
+            p = dict(p)
+            if "rec_in" in p:                     # formato anterior: un solo valor
+                v = p.pop("rec_in")
+                p.setdefault("rec_in_min", v)
+                p.setdefault("rec_in_max", v)
+            return p
         if k in self.planes:
-            return dict(core.PLAN_DEFECTO, **self.planes[k])
+            return dict(core.PLAN_DEFECTO, **lim(self.planes[k]))
         prev = [m for m in self.planes if m < k]
-        p = dict(core.PLAN_DEFECTO, **(self.planes[max(prev)] if prev else {}))
+        p = dict(core.PLAN_DEFECTO, **(lim(self.planes[max(prev)]) if prev else {}))
+        p["rec_in_min"] = p["rec_in_max"] = 0.0    # el plan del insoluble no se hereda: se define cada mes
         p["dias"] = calendar.monthrange(*ym)[1]
         return p
 
@@ -850,7 +861,7 @@ class Ventana(QMainWindow):
     # -- refresco general -------------------------------------------------------
     def plan(self):
         return dict(molienda=self.sp["molienda"].value(), ley=self.sp["ley"].value(),
-                    rec=self.sp["rec"].value(), ley_conc=self.sp["ley_conc"].value(), rec_in=self.sp["rec_in"].value(),
+                    rec=self.sp["rec"].value(), ley_conc=self.sp["ley_conc"].value(), rec_in_min=self.sp["rec_in_min"].value(), rec_in_max=self.sp["rec_in_max"].value(),
                     dias=self.sp["dias"].value())
 
     def refrescar(self, *_):
@@ -901,7 +912,7 @@ class Ventana(QMainWindow):
                               fn(K["conc"], 2), fn(pl["ley_conc"], 1),
                               fn(K["cu_filt"], 1) if K["cu_filt"] else "", fn(K["cu_plan"], 1), fn(av(K["cu_filt"], K["cu_plan"]), 1, " %") if K["cu_filt"] else "",
                               fn(K["rec_bm"], 1), fn(K["rec_leyes"], 1), fn(pl["rec"], 1), fn(K["rec_in_bm"], 1),
-                              fn(pl["rec_in"], 1) if pl["rec_in"] else ""))
+                              core.texto_plan_in(pl)))
         finally:
             d.mes_sel = sel
             d.consolidar()
@@ -996,11 +1007,11 @@ class Ventana(QMainWindow):
              f"CuT − CuS; {K['lotes_in']} de {K['lotes_in_de']} lotes con CuS"),
             ("Cu insoluble alimentado (t)", fn(K["cu_in_alim"], 1), "", "", "solo turnos con CuT y CuS en cabeza"),
             ("Cu insoluble filtrado (t)", fn(K["cu_in_filt"], 1), "", "", "solo lotes con CuT y CuS"),
-            ("Recuperación Cu insoluble, balance de masa (%)", fn(K["rec_in_bm"], 1), fn(pl["rec_in"], 1) if pl["rec_in"] else "",
-             (("+" if K["rec_in_bm"] - pl["rec_in"] >= 0 else "") + fn(K["rec_in_bm"] - pl["rec_in"], 1, " pp")) if (K["rec_in_bm"] and pl["rec_in"]) else "",
+            ("Recuperación Cu insoluble, balance de masa (%)", fn(K["rec_in_bm"], 1), core.texto_plan_in(pl),
+             core.evaluar_plan_in(K["rec_in_bm"], pl),
              "Cu insoluble filtrado / alimentado, acumulado; sesgo a la baja por lotes sin ley"),
-            ("Recuperación Cu insoluble, por leyes (%)", fn(K["rec_in_leyes"], 1), fn(pl["rec_in"], 1) if pl["rec_in"] else "",
-             (("+" if K["rec_in_leyes"] - pl["rec_in"] >= 0 else "") + fn(K["rec_in_leyes"] - pl["rec_in"], 1, " pp")) if (K["rec_in_leyes"] and pl["rec_in"]) else "",
+            ("Recuperación Cu insoluble, por leyes (%)", fn(K["rec_in_leyes"], 1), core.texto_plan_in(pl),
+             core.evaluar_plan_in(K["rec_in_leyes"], pl),
              f"dos productos con CuT − CuS, {K['n_rec_in']} turnos"),
         ]
         pg.llenar(["Indicador", "Real", "Plan", "Avance / diferencia", "Nota"], filas)
@@ -1309,6 +1320,12 @@ class Ventana(QMainWindow):
             a2.plot([i for i, _ in ys], [v for _, v in ys], color=C_REC, marker="o", ms=4, mec=SURFACE, mew=1)
             linea_plan(a2, R.plan["rec"], f"Plan {fn(R.plan['rec'], 0)} %", abajo=True)
             Hover(pg.canvas, a2, [(i, v, f"{fd(dias[i]['fecha'])}\nacumulada {fn(v, 1)} %") for i, v in ys])
+            rg = core.rango_plan_in(R.plan)
+            if rg:
+                if rg[0] == rg[1]:
+                    a2.axhline(rg[0], color=ORANGE, lw=1.0, ls=(0, (2, 2)), alpha=0.8)
+                else:
+                    a2.axhspan(rg[0], rg[1], color=ORANGE, alpha=0.15, lw=0)
             yi = [(i, r["rec_in_acum"]) for i, r in enumerate(dias) if r.get("rec_in_acum")]
             if yi:
                 a2.plot([i for i, _ in yi], [v for _, v in yi], color=ORANGE, marker="s", ms=3.5, mec=SURFACE, mew=1,

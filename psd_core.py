@@ -698,7 +698,39 @@ def calcular_recepcion(d, R):
 
 
 # ---------------------------------------------------------------- cálculo
-PLAN_DEFECTO = dict(molienda=21300.0, ley=1.14, rec=77.0, ley_conc=23.0, dias=30, rec_in=0.0)   # rec_in 0 = sin plan
+PLAN_DEFECTO = dict(molienda=21300.0, ley=1.14, rec=77.0, ley_conc=23.0, dias=30, rec_in_min=0.0, rec_in_max=0.0)   # 0 = sin plan
+
+
+def rango_plan_in(plan):
+    """(mín, máx) del plan de recuperación del Cu insoluble; None si no hay plan. Un solo valor = exacto (mín = máx)."""
+    a, b = plan.get("rec_in_min") or 0.0, plan.get("rec_in_max") or 0.0
+    if a <= 0 and b <= 0:
+        return None
+    a, b = (a or b), (b or a)
+    return (min(a, b), max(a, b))
+
+
+def texto_plan_in(plan):
+    r = rango_plan_in(plan)
+    if not r:
+        return ""
+    return f"{r[0]:.1f}".replace(".", ",") if r[0] == r[1] else f"{r[0]:.0f}–{r[1]:.0f}".replace(".", ",") if r[0] % 1 == 0 and r[1] % 1 == 0 else f"{r[0]:.1f}–{r[1]:.1f}".replace(".", ",")
+
+
+def evaluar_plan_in(valor, plan):
+    """Texto de la diferencia contra el plan del Cu insoluble ('' si no hay plan o valor)."""
+    r = rango_plan_in(plan)
+    if not r or valor is None:
+        return ""
+    lo, hi = r
+    if lo == hi:
+        d = valor - lo
+        return ("+" if d >= 0 else "") + f"{d:.1f}".replace(".", ",") + " pp"
+    if valor < lo:
+        return f"{lo - valor:.1f}".replace(".", ",") + " pp bajo el rango"
+    if valor > hi:
+        return "+" + f"{valor - hi:.1f}".replace(".", ",") + " pp sobre el rango"
+    return "dentro del rango"
 
 
 def insoluble(cut, cus):
