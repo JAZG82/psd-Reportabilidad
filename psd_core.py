@@ -701,6 +701,13 @@ def calcular_recepcion(d, R):
 PLAN_DEFECTO = dict(molienda=21300.0, ley=1.14, rec=77.0, ley_conc=23.0, dias=30)
 
 
+def insoluble(cut, cus):
+    """Cu insoluble (%) = CuT − CuS. None si falta algún dato o CuS > CuT (inconsistente)."""
+    if cut is None or cus is None or cus > cut:
+        return None
+    return cut - cus
+
+
 def rec_dos_productos(cab, conc, rel):
     """Recuperación (%) por leyes, fórmula de dos productos. None si no es válida."""
     if None in (cab, conc, rel) or cab <= 0 or conc <= 0 or rel < 0:
@@ -731,6 +738,10 @@ def calcular(d, plan=None):
             continue
         cab, conc, rel = x.get("cab_cut"), x.get("conc_cut"), x.get("rel_cut")
         rec = rec_dos_productos(cab, conc, rel)
+        cab_in = insoluble(cab, x.get("cab_cus"))
+        conc_in = insoluble(conc, x.get("conc_cus"))
+        rel_in = insoluble(rel, x.get("rel_cus"))
+        rec_in = rec_dos_productos(cab_in, conc_in, rel_in)
         if cab and rel is not None and rel >= cab:
             R.issues.append(("alta", "Relave anómalo",
                              f"{fmt_fecha(f)} {t}: relave {fx(rel, 2)} % ≥ cabeza {fx(cab, 2)} % (revisar códigos Met imputados)"))
@@ -739,7 +750,7 @@ def calcular(d, plan=None):
                              f"{fmt_fecha(f)} {t}: {fx(molido, 0)} t molidas sin ley de cabeza"))
         filas.append(dict(fecha=f, turno=t, molido=molido or 0.0,
                           horas=x.get("horas_molino"), cab=cab, cab_cus=x.get("cab_cus"),
-                          conc=conc, rel=rel, rec=rec,
+                          conc=conc, rel=rel, rec=rec, cab_in=cab_in, conc_in=conc_in, rel_in=rel_in, rec_in=rec_in,
                           m100=x.get("m100_molino"), mibc=x.get("mibc"), pac=x.get("pac"),
                           pq733=x.get("pq733"), pq510=x.get("pq510"), dowf=x.get("dowf"),
                           nash=x.get("nash"), colchon=x.get("colchon")))
@@ -781,6 +792,14 @@ def calcular(d, plan=None):
     con_cus = [r for r in con_cab if r["cab_cus"] is not None]
     rec_ok = [r for r in filas if r["rec"] and r["molido"] > 0]
 
+    # Cu insoluble (CuT − CuS): mismo balance de masa que el Cu total, solo con turnos/lotes que tienen CuS
+    con_in = [r for r in filas if r["molido"] > 0 and r["cab_in"] is not None]
+    cu_in_alim = sum(r["molido"] * r["cab_in"] / 100.0 for r in con_in)
+    lotes_in = [l for l in lotes if l["dry"] is not None and insoluble(l["cut"], l["cus"]) is not None]
+    dry_in = sum(l["dry"] for l in lotes_in) / 1000.0
+    cu_in_filt = sum(l["dry"] * insoluble(l["cut"], l["cus"]) / 100.0 for l in lotes_in) / 1000.0
+    rec_in_ok = [r for r in filas if r["rec_in"] and r["molido"] > 0]
+
     K = {}
     K["molido"] = molido_tot
     K["molido_con_ley"] = molido_cab
@@ -799,6 +818,16 @@ def calcular(d, plan=None):
     K["rec_leyes"] = (sum(r["rec"] * r["molido"] for r in rec_ok) / sum(r["molido"] for r in rec_ok)
                       if rec_ok else None)
     K["n_rec"] = len(rec_ok)
+    K["cab_in"] = cu_in_alim / sum(r["molido"] for r in con_in) * 100 if con_in else None
+    K["conc_in"] = cu_in_filt / dry_in * 100 if dry_in else None
+    K["cu_in_alim"], K["cu_in_filt"] = cu_in_alim, cu_in_filt
+    K["rec_in_bm"] = cu_in_filt / cu_in_alim * 100 if cu_in_alim else None
+    K["rec_in_leyes"] = (sum(r["rec_in"] * r["molido"] for r in rec_in_ok) / sum(r["molido"] for r in rec_in_ok)
+                         if rec_in_ok else None)
+    K["n_rec_in"] = len(rec_in_ok)
+    K["n_cab_in"] = len(con_in)
+    K["lotes_in"] = len(lotes_in)
+    K["lotes_in_de"] = len(con_ley)
     K["n_turnos_molino"] = sum(1 for r in filas if r["molido"] > 0)
     K["n_con_ley"] = len(con_cab)
     K["lotes_bajo_obj"] = sum(1 for l in con_ley if l["cut"] < plan["ley_conc"])
@@ -817,13 +846,18 @@ def calcular(d, plan=None):
     # --- series diarias
     dias = sorted({r["fecha"] for r in filas} | {l["fecha"] for l in lotes} | {f for f in d.dias if d.mes is None or _ym(f) == d.mes})
     D = []
-    cum_cu_alim = cum_cu_filt = 0.0
+    cum_cu_alim = cum_cu_filt = cum_in_alim = cum_in_filt = 0.0
     for f in dias:
         ta = next((r for r in filas if r["fecha"] == f and r["turno"] == "TA"), None)
         tb = next((r for r in filas if r["fecha"] == f and r["turno"] == "TB"), None)
         cu_a = sum(r["molido"] * r["cab"] / 100 for r in (ta, tb) if r and r["molido"] > 0 and r["cab"])
         ls = [l for l in lotes if l["fecha"] == f]
         cu_f = sum(l["dry"] * l["cut"] / 100000.0 for l in ls if l["cut"] and l["dry"] is not None)
+        cu_ia = sum(r["molido"] * r["cab_in"] / 100 for r in (ta, tb) if r and r["molido"] > 0 and r["cab_in"] is not None)
+        cu_if = sum(l["dry"] * insoluble(l["cut"], l["cus"]) / 100000.0 for l in ls
+                    if l["dry"] is not None and insoluble(l["cut"], l["cus"]) is not None)
+        cum_in_alim += cu_ia
+        cum_in_filt += cu_if
         cum_cu_alim += cu_a
         cum_cu_filt += cu_f
         dj = d.dias.get(f, {})
@@ -836,7 +870,8 @@ def calcular(d, plan=None):
             dry=sum(l["dry"] for l in ls if l["dry"] is not None) / 1000.0,
             wet_jt=(dj.get("filt_ta", 0) + dj.get("filt_tb", 0)) if "filt_ta" in dj else None,
             cu_filt=cu_f, cu_alim=cu_a,
-            rec_acum=(cum_cu_filt / cum_cu_alim * 100) if cum_cu_alim >= 10 else None))
+            rec_acum=(cum_cu_filt / cum_cu_alim * 100) if cum_cu_alim >= 10 else None,
+            rec_in_acum=(cum_in_filt / cum_in_alim * 100) if cum_in_alim >= 5 else None))
     R.dias = D
 
     # --- conciliación Jefe de Turno vs lotes (húmedo por día)

@@ -896,13 +896,13 @@ class Ventana(QMainWindow):
                               fn(K["dry"], 1) if K["dry"] else "", fn(K["dmt_plan"], 1), fn(av(K["dry"], K["dmt_plan"]), 1, " %") if K["dry"] else "",
                               fn(K["conc"], 2), fn(pl["ley_conc"], 1),
                               fn(K["cu_filt"], 1) if K["cu_filt"] else "", fn(K["cu_plan"], 1), fn(av(K["cu_filt"], K["cu_plan"]), 1, " %") if K["cu_filt"] else "",
-                              fn(K["rec_bm"], 1), fn(K["rec_leyes"], 1), fn(pl["rec"], 1)))
+                              fn(K["rec_bm"], 1), fn(K["rec_leyes"], 1), fn(pl["rec"], 1), fn(K["rec_in_bm"], 1)))
         finally:
             d.mes_sel = sel
             d.consolidar()
         pg.llenar(["Mes", "Días con registro", "Molienda (t)", "Plan molienda", "Avance", "Ley cab. CuT %", "Plan ley cab.",
                    "Conc. seco (DMT)", "Plan DMT", "Avance", "Ley conc. %", "Plan ley conc.",
-                   "Cu fino filtrado (t)", "Plan Cu fino", "Avance", "Rec. balance %", "Rec. leyes %", "Plan rec. %"], filas)
+                   "Cu fino filtrado (t)", "Plan Cu fino", "Avance", "Rec. balance %", "Rec. leyes %", "Plan rec. %", "Rec. Cu insoluble (balance) %"], filas)
         ax = pg.fig.add_subplot(111)
         if not datos:
             vacio(ax, "Cargue datos de uno o más meses para compararlos")
@@ -985,6 +985,16 @@ class Ventana(QMainWindow):
             ("Recuperación por leyes (%)", fn(K["rec_leyes"], 1), fn(pl["rec"], 1),
              (("+" if K["rec_leyes"] - pl["rec"] >= 0 else "") + fn(K["rec_leyes"] - pl["rec"], 1, " pp")) if K["rec_leyes"] else "",
              f"dos productos, ponderada por molido, {K['n_rec']} turnos"),
+            ("Ley cabeza Cu insoluble (%)", fn(K["cab_in"], 3), "", "",
+             f"CuT − CuS, ponderada por molido; {K['n_cab_in']} turnos con CuS"),
+            ("Ley concentrado Cu insoluble (%)", fn(K["conc_in"], 2), "", "",
+             f"CuT − CuS; {K['lotes_in']} de {K['lotes_in_de']} lotes con CuS"),
+            ("Cu insoluble alimentado (t)", fn(K["cu_in_alim"], 1), "", "", "solo turnos con CuT y CuS en cabeza"),
+            ("Cu insoluble filtrado (t)", fn(K["cu_in_filt"], 1), "", "", "solo lotes con CuT y CuS"),
+            ("Recuperación Cu insoluble, balance de masa (%)", fn(K["rec_in_bm"], 1), "", "",
+             "Cu insoluble filtrado / alimentado, acumulado; sin plan definido"),
+            ("Recuperación Cu insoluble, por leyes (%)", fn(K["rec_in_leyes"], 1), "", "",
+             f"dos productos con CuT − CuS, {K['n_rec_in']} turnos"),
         ]
         pg.llenar(["Indicador", "Real", "Plan", "Avance / diferencia", "Nota"], filas)
         pg.tabla.setColumnWidth(0, 270)
@@ -1292,10 +1302,17 @@ class Ventana(QMainWindow):
             a2.plot([i for i, _ in ys], [v for _, v in ys], color=C_REC, marker="o", ms=4, mec=SURFACE, mew=1)
             linea_plan(a2, R.plan["rec"], f"Plan {fn(R.plan['rec'], 0)} %", abajo=True)
             Hover(pg.canvas, a2, [(i, v, f"{fd(dias[i]['fecha'])}\nacumulada {fn(v, 1)} %") for i, v in ys])
+            yi = [(i, r["rec_in_acum"]) for i, r in enumerate(dias) if r.get("rec_in_acum")]
+            if yi:
+                a2.plot([i for i, _ in yi], [v for _, v in yi], color=ORANGE, marker="s", ms=3.5, mec=SURFACE, mew=1,
+                        lw=1.2, ls=(0, (4, 2)), label="Cu insoluble")
+                a2.plot([], [], color=C_REC, marker="o", ms=4, label="Cu total")
+                a2.legend(loc="lower right", fontsize=8)
+                Hover(pg.canvas, a2, [(i, v, f"{fd(dias[i]['fecha'])}\ninsoluble acum. {fn(v, 1)} %") for i, v in yi])
             eje_dias(a2, dias)
         else:
             vacio(a2)
-        a2.set_title("Recuperación acumulada, balance de masa (%)  ·  Cu fino filtrado / alimentado, desde 10 t de Cu alimentado")
+        a2.set_title("Recuperación acumulada, balance de masa (%)  ·  Cu total y Cu insoluble (CuT − CuS)")
         filas = []
         for r in filas_con_datos(tv, ("cab", "conc", "rel")):
             rr = r["rec"]
@@ -1303,8 +1320,10 @@ class Ventana(QMainWindow):
             if rr is None and r["cab"] and r["rel"] is not None and r["rel"] >= r["cab"]:
                 nota = "relave anómalo"
             filas.append((fd(r["fecha"]), r["turno"], fn(r["molido"], 0), fn(r["cab"], 2), fn(r["conc"], 2),
-                          fn(r["rel"], 2), fn(rr, 1) if rr else nota))
-        pg.llenar(["Fecha", "Turno", "Molido (t)", "Cabeza %", "Conc. final %", "Relave %", "Rec. leyes %"], filas)
+                          fn(r["rel"], 2), fn(rr, 1) if rr else nota,
+                          fn(r["cab_in"], 2), fn(r["conc_in"], 2), fn(r["rel_in"], 2), fn(r["rec_in"], 1)))
+        pg.llenar(["Fecha", "Turno", "Molido (t)", "Cabeza %", "Conc. final %", "Relave %", "Rec. leyes %",
+                   "Cabeza CuIn %", "Conc. CuIn %", "Relave CuIn %", "Rec. CuIn leyes %"], filas)
         pg.dibujar()
 
     # -- Filtrado ---------------------------------------------------------------

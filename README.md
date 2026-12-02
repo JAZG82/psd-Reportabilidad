@@ -91,3 +91,7 @@ Toda la ventana usa tema oscuro (letras blancas sobre fondo oscuro). Semáforo �
 **Carpetas de origen…** guarda (una vez por equipo) la carpeta de cada tipo de planilla; pueden ser carpetas de SharePoint sincronizadas con OneDrive. **Actualizar desde origen** carga lo nuevo o modificado: Log y Recepción usan el archivo más reciente; Jefe de Turno, Control de Muestras, P80 y Filtrado leen todos los archivos de su carpeta. Al abrir el programa se actualiza solo si hay carpetas definidas. Lo cargado se publica en la carpeta compartida como siempre.
 
 **Lectura segura:** las planillas se leen en segundo plano con barra de progreso y botón Cancelar. Antes de leer cada archivo se revisa (sin cargarlo) de qué tipo es: los que no corresponden a la carpeta se ignoran sin leerse. Se omiten planillas de más de 40 MB y se corta la lectura de un archivo si el programa pasa de 3 GB de memoria. Cada lectura queda registrada en `~/.psd_reportabilidad/carga.log` (archivo, tamaño, tiempo, errores).
+
+## Cu insoluble
+
+Cu insoluble = CuT − CuS (del Log de Muestras). Se calcula con el mismo método que el Cu total, solo con los turnos y lotes que tienen ambas leyes: recuperación por balance de masa (Cu insoluble filtrado / alimentado) y por leyes (dos productos). Aparece en el Resumen, en la tabla y el gráfico acumulado de Recuperación y en la comparación de meses.
