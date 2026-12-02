@@ -97,3 +97,9 @@ Toda la ventana usa tema oscuro (letras blancas sobre fondo oscuro). Semáforo �
 Cu insoluble = CuT − CuS (del Log de Muestras). Se calcula con el mismo método que el Cu total, solo con los turnos y lotes que tienen ambas leyes: recuperación por balance de masa (Cu insoluble filtrado / alimentado) y por leyes (dos productos). Aparece en el Resumen, en la tabla y el gráfico acumulado de Recuperación y en la comparación de meses.
 
 El plan de recuperación del Cu insoluble se define por mes en «Plan del mes», como rango («desde»–«hasta») o como valor exacto (un solo campo, o el mismo valor en ambos). «—» = sin plan. No se hereda de un mes al siguiente.
+
+## Agua de mar y presentación mensual
+
+- **Agua de mar**: se lee del Reporte Jefe de Turno (consumo por turno TA/TB en m³). Se muestra en Operación (diario y m³/t) y en el Resumen (total del mes y m³ por tonelada molida).
+- **Detenciones de molienda**: se leen de las hojas diarias del Jefe de Turno (bloque Inicio/Fin/Hora Detención/Detalle de Molienda). Solo eventos ≥ 1 h. La causa se clasifica por palabras del Detalle: «programad» → Detención programada; «mecánic» → Mecánica; «eléctric» → Eléctrica; «operacional» o «muestr» → Operacional; el resto → Otros.
+- **Exportar presentación (PPTX)…**: genera para el mes seleccionado 8 láminas: KPI planta, avance MTD vs plan (plan del mes y plan a la fecha prorrateado), mineral recepcionado, leyes de lotes, alimentación por turno, detenciones de molienda, Pareto y agua de mar. Los gráficos son nativos y editables en PowerPoint.

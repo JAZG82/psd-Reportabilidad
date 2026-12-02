@@ -6,6 +6,7 @@ No inventa datos: lo que no está en las planillas queda vacío (None).
 """
 import datetime as dt
 import re
+import unicodedata
 from collections import defaultdict
 from openpyxl import load_workbook
 
@@ -262,6 +263,7 @@ class Datos:
             dia["filt_tb"] = num(ws.cell(r, 3).value) or 0.0
             dia["agua_ta"] = num(ws.cell(r, 27).value) or 0.0
             dia["agua_tb"] = num(ws.cell(r, 28).value) or 0.0
+            dia["agua_tot"] = num(ws.cell(r, 29).value)
             for t, cm, ch in (("TA", 12, 20), ("TB", 13, 21)):
                 self.turnos[(d, t)]["molido_jt"] = num(ws.cell(r, cm).value) or 0.0
                 self.turnos[(d, t)]["horas_molino"] = num(ws.cell(r, ch).value) or 0.0
@@ -276,6 +278,49 @@ class Datos:
             dia["chanc_tb"] = num(ws.cell(r, 3).value) or 0.0
             dia["chanc_h_ta"] = num(ws.cell(r, 5).value) or 0.0
             dia["chanc_h_tb"] = num(ws.cell(r, 6).value) or 0.0
+
+    CAUSAS = ("Mecánica", "Eléctrica", "Operacional", "Detención programada", "Otros")
+
+    @staticmethod
+    def causa_detencion(txt):
+        """Clasifica la causa por palabras del «Detalle» (orden: programada, mecánica, eléctrica, operacional, otros)."""
+        t = unicodedata.normalize("NFD", str(txt or "").lower())
+        t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+        if "programad" in t:
+            return "Detención programada"
+        if "mecanic" in t:
+            return "Mecánica"
+        if "electric" in t:
+            return "Eléctrica"
+        if "operacional" in t or "opoeracional" in t or "muestr" in t:
+            return "Operacional"
+        return "Otros"
+
+    def _jefe_detenciones(self, ws, d):
+        """Detenciones de MOLIENDA de la hoja diaria: 3.er (TA) y 4.º (TB) bloque «Inicio / Fin / Hora Detención / Detalle»."""
+        hs = [r for r in range(1, min(ws.max_row, 260) + 1) if str(ws.cell(r, 3).value or "").strip() == "Inicio"]
+        if len(hs) < 4:
+            return
+        hh = lambda v: v.strftime("%H:%M") if hasattr(v, "strftime") else (str(v) if v else "")
+        for turno, r0 in (("TA", hs[2]), ("TB", hs[3])):
+            lista = []
+            for r in range(r0 + 1, r0 + 10):
+                if str(ws.cell(r, 4).value or "").upper().startswith("TOTAL"):
+                    break
+                e = ws.cell(r, 5).value
+                if isinstance(e, dt.timedelta):
+                    h = e.total_seconds() / 3600.0
+                elif isinstance(e, dt.time):
+                    h = e.hour + e.minute / 60.0 + e.second / 3600.0
+                else:
+                    h = num(e) or 0.0
+                    h = h * 24 if 0 < h < 1 else h
+                if h <= 0:
+                    continue
+                det = str(ws.cell(r, 6).value or "").strip()
+                lista.append([hh(ws.cell(r, 3).value), hh(ws.cell(r, 4).value), round(h, 3), det, self.causa_detencion(det)])
+            if lista:
+                self.turnos[(d, turno)]["det_mol"] = lista
 
     # -- Hojas diarias (1)…(30): reactivos y -#100 por turno (promedio de las lecturas) --
     ALIAS_REAC = (("dowf", ("downfroath", "dowfroath", "downfroth", "dowfroth")),
@@ -324,6 +369,7 @@ class Datos:
             if d is None:
                 continue
             self._jefe_stock(ws, d)
+            self._jefe_detenciones(ws, d)
             turno_act, col_act = None, None
             for r in range(15, min(ws.max_row, 160) + 1):
                 for c in (5, 7):
@@ -901,10 +947,37 @@ def calcular(d, plan=None):
             wet=sum(l["wet"] for l in ls) / 1000.0,
             dry=sum(l["dry"] for l in ls if l["dry"] is not None) / 1000.0,
             wet_jt=(dj.get("filt_ta", 0) + dj.get("filt_tb", 0)) if "filt_ta" in dj else None,
+            agua_ta=dj.get("agua_ta", 0.0) or 0.0, agua_tb=dj.get("agua_tb", 0.0) or 0.0,
             cu_filt=cu_f, cu_alim=cu_a,
             rec_acum=(cum_cu_filt / cum_cu_alim * 100) if cum_cu_alim >= 10 else None,
             rec_in_acum=(cum_in_filt / cum_in_alim * 100) if cum_in_alim >= 5 else None))
     R.dias = D
+    # --- detenciones de molienda >= 1 h (Jefe de Turno) y Pareto por causa
+    ev = []
+    for (f, t), x in sorted(d.turnos.items()):
+        if d.mes is not None and _ym(f) != d.mes:
+            continue
+        for ini, fin, h, det, causa in x.get("det_mol", []):
+            ev.append(dict(fecha=f, turno=t, ini=ini, fin=fin, horas=h, detalle=det, causa=causa))
+    R.det_todas = ev
+    R.det = [e for e in ev if e["horas"] >= 1.0]
+    par = {c: dict(causa=c, horas=0.0, n=0) for c in Datos.CAUSAS}
+    for e in R.det:
+        par[e["causa"]]["horas"] += e["horas"]
+        par[e["causa"]]["n"] += 1
+    R.pareto = sorted((v for v in par.values() if v["n"]), key=lambda v: -v["horas"])
+
+    # --- agua de mar consumida (m3, Reporte Jefe de Turno R(1) col. 27-29)
+    ag = sum(r["agua_ta"] + r["agua_tb"] for r in D)
+    mol_ag = sum(r["mol_ta"] + r["mol_tb"] for r in D if r["agua_ta"] + r["agua_tb"] > 0)
+    R.K["agua_m3"] = ag
+    R.K["agua_m3t"] = (ag / mol_ag) if mol_ag > 0 else None
+    for t in ("ta", "tb"):
+        a_t = sum(r["agua_" + t] for r in D)
+        m_t = sum(r["mol_" + t] for r in D if r["agua_" + t] > 0)
+        R.K["agua_" + t] = a_t
+        R.K["agua_m3t_" + t] = (a_t / m_t) if m_t > 0 else None
+    R.K["agua_dias"] = sum(1 for r in D if r["agua_ta"] + r["agua_tb"] > 0)
 
     # --- conciliación Jefe de Turno vs lotes (húmedo por día)
     if usa_jefe and lotes:

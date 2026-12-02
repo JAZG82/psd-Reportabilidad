@@ -317,6 +317,10 @@ class Ventana(QMainWindow):
         b = QPushButton("Exportar a Excel…")
         b.clicked.connect(self.exportar)
         top.addWidget(b)
+        self.btn_ppt = QPushButton("Exportar presentación (PPTX)…")
+        self.btn_ppt.setToolTip("Genera la presentación mensual de KPI de planta del mes seleccionado")
+        self.btn_ppt.clicked.connect(self.exportar_ppt)
+        top.addWidget(self.btn_ppt)
         self.btn_pend = QPushButton("Pendientes para metalurgistas…")
         self.btn_pend.clicked.connect(self.pendientes)
         top.addWidget(self.btn_pend)
@@ -1022,6 +1026,10 @@ class Ventana(QMainWindow):
         filas = [
             ("Tiempo transcurrido del mes", f"{K['dias_transc']} de {pl['dias']} días", "", fn(t_trans, 1, " %"),
              "hasta el último día con registro"),
+            ("Agua de mar consumida (m³)", fn(K.get("agua_m3"), 0), "", "", f"Reporte Jefe de Turno · {K.get('agua_dias', 0)} días con consumo"),
+            ("Agua de mar TA (m³)", fn(K.get("agua_ta"), 0), "", "", f"{fn(K.get('agua_m3t_ta'), 3)} m³/t molida TA"),
+            ("Agua de mar TB (m³)", fn(K.get("agua_tb"), 0), "", "", f"{fn(K.get('agua_m3t_tb'), 3)} m³/t molida TB"),
+            ("Agua de mar (m³/t molida)", fn(K.get("agua_m3t"), 3), "", "", "consumo / molido de los días con consumo"),
             ("Molienda (t)", fn(K["molido"], 0), fn(pl["molienda"], 0), fn(av(K["molido"], pl["molienda"]), 1, " %"),
              f"{K['n_turnos_molino']} turnos con molino operando"),
             ("Horas molino (h)", fn(K["horas"], 1), "", "", "Reporte Jefe de Turno"),
@@ -1088,7 +1096,7 @@ class Ventana(QMainWindow):
         pg = self.p["oper"]
         pg.limpiar()
         dias = self.dias_vis(R)
-        axs = pg.fig.subplots(2, 2)
+        axs = pg.fig.subplots(2, 3)
         if not dias:
             for a in axs.flat:
                 vacio(a)
@@ -1131,14 +1139,35 @@ class Ventana(QMainWindow):
         eje_dias(a, dias)
         Hover(pg.canvas, a, [(i, r["chanc"], f"{fd(r['fecha'])}\n{fn(r['chanc'], 0)} t")
                              for i, r in enumerate(dias) if r["chanc"]])
+        a = axs[0][2]
+        w = 0.38
+        a.bar([i - w / 2 for i in x], [r["agua_ta"] for r in dias], color=C_TA, width=w, label="TA")
+        a.bar([i + w / 2 for i in x], [r["agua_tb"] for r in dias], color=C_TB, width=w, label="TB")
+        a.set_title("Agua de mar consumida por turno (m³)")
+        a.legend(loc="upper left", ncols=2)
+        eje_dias(a, dias)
+        Hover(pg.canvas, a, [(i, max(r["agua_ta"], r["agua_tb"]), f"{fd(r['fecha'])}\nTA {fn(r['agua_ta'], 0)} m³\nTB {fn(r['agua_tb'], 0)} m³\ntotal {fn(r['agua_ta'] + r['agua_tb'], 0)} m³")
+                             for i, r in enumerate(dias)])
+        a = axs[1][2]
+        for t, mol_k, col in (("ta", "mol_ta", C_TA), ("tb", "mol_tb", C_TB)):
+            rat = [(r["agua_" + t] / r[mol_k]) if r[mol_k] > 0 and r["agua_" + t] > 0 else None for r in dias]
+            a.plot([i for i, v in enumerate(rat) if v], [v for v in rat if v], color=col, marker="o", ms=4, label=t.upper())
+            Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{t.upper()} {fn(v, 3)} m³/t") for i, v in enumerate(rat) if v])
+        a.set_title("Agua de mar por tonelada molida y turno (m³/t)")
+        a.legend(loc="upper left", ncols=2)
+        eje_dias(a, dias)
         filas = []
         for r in dias:
             h = r["h_ta"] + r["h_tb"]
+            ag = r["agua_ta"] + r["agua_tb"]
+            rt = lambda ag_, m_: fn(ag_ / m_, 3) if ag_ and m_ > 0 else "—"
             filas.append((fd(r["fecha"]), fn(r["mol_ta"], 0), fn(r["mol_tb"], 0), fn(r["mol_ta"] + r["mol_tb"], 0),
                           fn(r["h_ta"], 1), fn(r["h_tb"], 1), fn((r["mol_ta"] + r["mol_tb"]) / h if h else None, 1),
-                          fn(r["chanc"], 0) if r["chanc"] is not None else "—"))
+                          fn(r["chanc"], 0) if r["chanc"] is not None else "—",
+                          fn(r["agua_ta"], 0) if r["agua_ta"] else "—", fn(r["agua_tb"], 0) if r["agua_tb"] else "—",
+                          fn(ag, 0) if ag else "—", rt(r["agua_ta"], r["mol_ta"]), rt(r["agua_tb"], r["mol_tb"])))
         pg.llenar(["Fecha", "Molido TA (t)", "Molido TB (t)", "Molido día (t)", "Horas TA", "Horas TB",
-                   "Rate (t/h)", "Chancado (t)"], filas)
+                   "Rate (t/h)", "Chancado (t)", "Agua TA (m³)", "Agua TB (m³)", "Agua total (m³)", "m³/t TA", "m³/t TB"], filas)
         pg.dibujar()
 
     # -- Recepción de mineral -----------------------------------------------------
@@ -1773,6 +1802,25 @@ class Ventana(QMainWindow):
         lay.addLayout(fila)
         dlg.exec()
         dlg.deleteLater()
+
+    def exportar_ppt(self):
+        if not self.R:
+            QMessageBox.information(self, "Presentación", "Cargue primero los datos del mes.")
+            return
+        ym = self.datos.mes
+        nombre = "KPI_Planta" + (f"_{core.clave_mes(ym)}" if ym else "") + ".pptx"
+        ruta, _ = QFileDialog.getSaveFileName(self, "Guardar presentación", nombre, "PowerPoint (*.pptx)")
+        if not ruta:
+            return
+        try:
+            import psd_pptx
+            meses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre",
+                     "Octubre", "Noviembre", "Diciembre"]
+            psd_pptx.generar(self.R, ruta, meses[ym[1] - 1] if ym else None)
+        except Exception as e:
+            QMessageBox.warning(self, "Presentación", f"No se pudo generar la presentación:\n{e}")
+            return
+        QMessageBox.information(self, "Presentación", f"Presentación guardada en:\n{ruta}")
 
     def exportar(self):
         if not self.R:
