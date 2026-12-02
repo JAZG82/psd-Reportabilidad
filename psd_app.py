@@ -354,11 +354,15 @@ class Ventana(QMainWindow):
                 ("molienda", "Molienda", 0, 200000, 0, 21300, " t"),
                 ("ley", "Ley cabeza", 0, 10, 2, 1.14, " %"),
                 ("rec", "Recuperación", 0, 100, 1, 77, " %"),
-                ("ley_conc", "Ley concentrado", 0, 40, 1, 23, " %")):
+                ("ley_conc", "Ley concentrado", 0, 40, 1, 23, " %"),
+                ("rec_in", "Rec. Cu insoluble", 0, 100, 1, 0, " %")):
             pl.addWidget(QLabel(rot))
             s = QDoubleSpinBox()
             s.setRange(vmin, vmax)
             s.setDecimals(dec)
+            if clave == "rec_in":
+                s.setSpecialValueText("sin plan")
+                s.setToolTip("Plan mensual de recuperación del Cu insoluble (CuT − CuS). 0 = sin plan definido")
             s.setValue(val)
             s.setSuffix(suf)
             s.setGroupSeparatorShown(True)
@@ -846,7 +850,7 @@ class Ventana(QMainWindow):
     # -- refresco general -------------------------------------------------------
     def plan(self):
         return dict(molienda=self.sp["molienda"].value(), ley=self.sp["ley"].value(),
-                    rec=self.sp["rec"].value(), ley_conc=self.sp["ley_conc"].value(),
+                    rec=self.sp["rec"].value(), ley_conc=self.sp["ley_conc"].value(), rec_in=self.sp["rec_in"].value(),
                     dias=self.sp["dias"].value())
 
     def refrescar(self, *_):
@@ -896,13 +900,14 @@ class Ventana(QMainWindow):
                               fn(K["dry"], 1) if K["dry"] else "", fn(K["dmt_plan"], 1), fn(av(K["dry"], K["dmt_plan"]), 1, " %") if K["dry"] else "",
                               fn(K["conc"], 2), fn(pl["ley_conc"], 1),
                               fn(K["cu_filt"], 1) if K["cu_filt"] else "", fn(K["cu_plan"], 1), fn(av(K["cu_filt"], K["cu_plan"]), 1, " %") if K["cu_filt"] else "",
-                              fn(K["rec_bm"], 1), fn(K["rec_leyes"], 1), fn(pl["rec"], 1), fn(K["rec_in_bm"], 1)))
+                              fn(K["rec_bm"], 1), fn(K["rec_leyes"], 1), fn(pl["rec"], 1), fn(K["rec_in_bm"], 1),
+                              fn(pl["rec_in"], 1) if pl["rec_in"] else ""))
         finally:
             d.mes_sel = sel
             d.consolidar()
         pg.llenar(["Mes", "Días con registro", "Molienda (t)", "Plan molienda", "Avance", "Ley cab. CuT %", "Plan ley cab.",
                    "Conc. seco (DMT)", "Plan DMT", "Avance", "Ley conc. %", "Plan ley conc.",
-                   "Cu fino filtrado (t)", "Plan Cu fino", "Avance", "Rec. balance %", "Rec. leyes %", "Plan rec. %", "Rec. Cu insoluble (balance) %"], filas)
+                   "Cu fino filtrado (t)", "Plan Cu fino", "Avance", "Rec. balance %", "Rec. leyes %", "Plan rec. %", "Rec. Cu insoluble (balance) %", "Plan rec. Cu insoluble %"], filas)
         ax = pg.fig.add_subplot(111)
         if not datos:
             vacio(ax, "Cargue datos de uno o más meses para compararlos")
@@ -991,9 +996,11 @@ class Ventana(QMainWindow):
              f"CuT − CuS; {K['lotes_in']} de {K['lotes_in_de']} lotes con CuS"),
             ("Cu insoluble alimentado (t)", fn(K["cu_in_alim"], 1), "", "", "solo turnos con CuT y CuS en cabeza"),
             ("Cu insoluble filtrado (t)", fn(K["cu_in_filt"], 1), "", "", "solo lotes con CuT y CuS"),
-            ("Recuperación Cu insoluble, balance de masa (%)", fn(K["rec_in_bm"], 1), "", "",
-             "Cu insoluble filtrado / alimentado, acumulado; sin plan definido"),
-            ("Recuperación Cu insoluble, por leyes (%)", fn(K["rec_in_leyes"], 1), "", "",
+            ("Recuperación Cu insoluble, balance de masa (%)", fn(K["rec_in_bm"], 1), fn(pl["rec_in"], 1) if pl["rec_in"] else "",
+             (("+" if K["rec_in_bm"] - pl["rec_in"] >= 0 else "") + fn(K["rec_in_bm"] - pl["rec_in"], 1, " pp")) if (K["rec_in_bm"] and pl["rec_in"]) else "",
+             "Cu insoluble filtrado / alimentado, acumulado; sesgo a la baja por lotes sin ley"),
+            ("Recuperación Cu insoluble, por leyes (%)", fn(K["rec_in_leyes"], 1), fn(pl["rec_in"], 1) if pl["rec_in"] else "",
+             (("+" if K["rec_in_leyes"] - pl["rec_in"] >= 0 else "") + fn(K["rec_in_leyes"] - pl["rec_in"], 1, " pp")) if (K["rec_in_leyes"] and pl["rec_in"]) else "",
              f"dos productos con CuT − CuS, {K['n_rec_in']} turnos"),
         ]
         pg.llenar(["Indicador", "Real", "Plan", "Avance / diferencia", "Nota"], filas)

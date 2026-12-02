@@ -698,7 +698,7 @@ def calcular_recepcion(d, R):
 
 
 # ---------------------------------------------------------------- cálculo
-PLAN_DEFECTO = dict(molienda=21300.0, ley=1.14, rec=77.0, ley_conc=23.0, dias=30)
+PLAN_DEFECTO = dict(molienda=21300.0, ley=1.14, rec=77.0, ley_conc=23.0, dias=30, rec_in=0.0)   # rec_in 0 = sin plan
 
 
 def insoluble(cut, cus):

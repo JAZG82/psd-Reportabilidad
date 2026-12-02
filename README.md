@@ -95,3 +95,5 @@ Toda la ventana usa tema oscuro (letras blancas sobre fondo oscuro). Semáforo �
 ## Cu insoluble
 
 Cu insoluble = CuT − CuS (del Log de Muestras). Se calcula con el mismo método que el Cu total, solo con los turnos y lotes que tienen ambas leyes: recuperación por balance de masa (Cu insoluble filtrado / alimentado) y por leyes (dos productos). Aparece en el Resumen, en la tabla y el gráfico acumulado de Recuperación y en la comparación de meses.
+
+El plan de recuperación del Cu insoluble se define por mes en «Plan del mes» (campo «Rec. Cu insoluble»; 0 = sin plan).
