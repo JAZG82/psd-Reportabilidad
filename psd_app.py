@@ -390,7 +390,7 @@ class Ventana(QMainWindow):
         root.addWidget(self.tabs, 1)
         self.p = {}
         for clave, titulo, kw in (
-                ("resumen", "Resumen", {"alto_fig": 3.4, "reparto": (2, 3), "estirar_ultima": True}), ("oper", "Operación", {"alto_fig": 6.2}),
+                ("resumen", "Resumen", {"alto_fig": 3.4, "reparto": (2, 3), "estirar_ultima": True}), ("oper", "Operación", {"alto_fig": 6.2}), ("agua", "Agua de mar", {"alto_fig": 6.2}),
                 ("recep", "Recepción", {"alto_fig": 6.2}), ("lotes", "Lotes", {"alto_fig": 3.6, "reparto": (2, 3), "estirar_ultima": True}),
                 ("acopio", "Acopio", {"alto_fig": 6.2}),
                 ("leyes", "Leyes", {"alto_fig": 6.2}), ("rec", "Recuperación", {}),
@@ -880,7 +880,7 @@ class Ventana(QMainWindow):
         self.lbl_fuentes.setText("&nbsp;&nbsp;".join(partes))
         self.R = core.calcular(d, self.plan())
         R = self.R
-        for fn_ in (self.pg_resumen, self.pg_oper, self.pg_recep, self.pg_lotes, self.pg_acopio, self.pg_leyes, self.pg_rec,
+        for fn_ in (self.pg_resumen, self.pg_oper, self.pg_agua, self.pg_recep, self.pg_lotes, self.pg_acopio, self.pg_leyes, self.pg_rec,
                     self.pg_filt, self.pg_p80, self.pg_reac, self.pg_conc):
             fn_(R)
         self._comp_sucio = True
@@ -1168,6 +1168,72 @@ class Ventana(QMainWindow):
                           fn(ag, 0) if ag else "—", rt(r["agua_ta"], r["mol_ta"]), rt(r["agua_tb"], r["mol_tb"])))
         pg.llenar(["Fecha", "Molido TA (t)", "Molido TB (t)", "Molido día (t)", "Horas TA", "Horas TB",
                    "Rate (t/h)", "Chancado (t)", "Agua TA (m³)", "Agua TB (m³)", "Agua total (m³)", "m³/t TA", "m³/t TB"], filas)
+        pg.dibujar()
+
+    # -- Agua de mar por turno ----------------------------------------------------
+    def pg_agua(self, R):
+        pg = self.p["agua"]
+        pg.limpiar()
+        dias = self.dias_vis(R)
+        axs = pg.fig.subplots(2, 2)
+        if not dias or not any(r["agua_ta"] + r["agua_tb"] for r in dias):
+            for a in axs.flat:
+                vacio(a, "Sin consumo de agua de mar en el Reporte Jefe de Turno" if a is axs[0][0] else "")
+            pg.llenar([], [])
+            pg.dibujar()
+            return
+        x = list(range(len(dias)))
+        w = 0.38
+        a = axs[0][0]
+        a.bar([i - w / 2 for i in x], [r["agua_ta"] for r in dias], color=C_TA, width=w, label="TA")
+        a.bar([i + w / 2 for i in x], [r["agua_tb"] for r in dias], color=C_TB, width=w, label="TB")
+        a.set_title("Consumo de agua de mar por turno (m³)")
+        a.legend(loc="upper left", ncols=2)
+        eje_dias(a, dias)
+        Hover(pg.canvas, a, [(i, max(r["agua_ta"], r["agua_tb"]),
+                              f"{fd(r['fecha'])}\nTA {fn(r['agua_ta'], 0)} m³\nTB {fn(r['agua_tb'], 0)} m³") for i, r in enumerate(dias)])
+        a = axs[0][1]
+        for t, mk, col in (("ta", "mol_ta", C_TA), ("tb", "mol_tb", C_TB)):
+            rat = [(r["agua_" + t] / r[mk]) if r[mk] > 0 and r["agua_" + t] > 0 else None for r in dias]
+            a.plot([i for i, v in enumerate(rat) if v], [v for v in rat if v], color=col, marker="o", ms=4, label=t.upper())
+            Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{t.upper()} {fn(v, 3)} m³/t") for i, v in enumerate(rat) if v])
+        a.set_title("m³ de agua por tonelada molida (m³/t)")
+        a.legend(loc="upper left", ncols=2)
+        eje_dias(a, dias)
+        a = axs[1][0]
+        for t, col in (("ta", C_TA), ("tb", C_TB)):
+            ac, s = [], 0.0
+            for r in dias:
+                s += r["agua_" + t]
+                ac.append(s)
+            a.plot(x, ac, color=col, marker="o", ms=3.5, label=t.upper())
+        a.set_title("Consumo acumulado del mes (m³)")
+        a.legend(loc="upper left", ncols=2)
+        eje_dias(a, dias)
+        a = axs[1][1]
+        for t, hk, col in (("ta", "h_ta", C_TA), ("tb", "h_tb", C_TB)):
+            rh = [(r["agua_" + t] / r[hk]) if r[hk] > 0 and r["agua_" + t] > 0 else None for r in dias]
+            a.plot([i for i, v in enumerate(rh) if v], [v for v in rh if v], color=col, marker="o", ms=4, label=t.upper())
+            Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{t.upper()} {fn(v, 1)} m³/h de molino") for i, v in enumerate(rh) if v])
+        a.set_title("m³ de agua por hora de molino operando (m³/h)")
+        a.legend(loc="upper left", ncols=2)
+        eje_dias(a, dias)
+        filas, ca, cb = [], 0.0, 0.0
+        for r in dias:
+            ca += r["agua_ta"]
+            cb += r["agua_tb"]
+            q = lambda ag_, d_: fn(ag_ / d_, 3) if ag_ and d_ > 0 else "—"
+            h = lambda ag_, d_: fn(ag_ / d_, 1) if ag_ and d_ > 0 else "—"
+            filas.append((fd(r["fecha"]), fn(r["mol_ta"], 0), fn(r["mol_tb"], 0), fn(r["h_ta"], 1), fn(r["h_tb"], 1),
+                          fn(r["agua_ta"], 0) if r["agua_ta"] else "—", fn(r["agua_tb"], 0) if r["agua_tb"] else "—",
+                          fn(r["agua_ta"] + r["agua_tb"], 0) if r["agua_ta"] + r["agua_tb"] else "—",
+                          q(r["agua_ta"], r["mol_ta"]), q(r["agua_tb"], r["mol_tb"]),
+                          h(r["agua_ta"], r["h_ta"]), h(r["agua_tb"], r["h_tb"]), fn(ca, 0), fn(cb, 0)))
+        K = R.K
+        filas.append(("TOTAL / PROMEDIO", "", "", "", "", fn(K.get("agua_ta"), 0), fn(K.get("agua_tb"), 0), fn(K.get("agua_m3"), 0),
+                      fn(K.get("agua_m3t_ta"), 3), fn(K.get("agua_m3t_tb"), 3), "", "", "", ""))
+        pg.llenar(["Fecha", "Molido TA (t)", "Molido TB (t)", "Horas TA", "Horas TB", "Agua TA (m³)", "Agua TB (m³)",
+                   "Agua total (m³)", "m³/t TA", "m³/t TB", "m³/h TA", "m³/h TB", "Acum. TA (m³)", "Acum. TB (m³)"], filas)
         pg.dibujar()
 
     # -- Recepción de mineral -----------------------------------------------------
@@ -1839,7 +1905,7 @@ class Ventana(QMainWindow):
         ws.append([pg.horizontalHeaderItem(j).text() for j in range(pg.columnCount())])
         for i in range(pg.rowCount()):
             ws.append([pg.item(i, j).text() for j in range(pg.columnCount())])
-        for nombre, pagina in (("Operación", "oper"), ("Recepción", "recep"), ("Lotes recibidos", "lotes"), ("Acopio", "acopio"), ("Leyes", "leyes"), ("Recuperación", "rec"),
+        for nombre, pagina in (("Operación", "oper"), ("Agua de mar", "agua"), ("Recepción", "recep"), ("Lotes recibidos", "lotes"), ("Acopio", "acopio"), ("Leyes", "leyes"), ("Recuperación", "rec"),
                                ("Filtrado lotes", "filt"), ("P80", "p80"), ("Reactivos", "reac"), ("Conciliación", "conc"), ("Comparación de meses", "comp")):
             t = self.p[pagina].tabla
             if t.columnCount() == 0:
