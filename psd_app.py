@@ -24,6 +24,10 @@ from matplotlib.backends.backend_qtagg import (
     FigureCanvasQTAgg as Canvas, NavigationToolbar2QT as Toolbar)
 
 import psd_core as core
+try:
+    from psd_version import VERSION
+except Exception:
+    VERSION = "desarrollo"
 
 # ------------------------------------------------------------------ estilo
 # Tema oscuro. Paleta categórica validada contra la superficie (validate_palette, modo dark).
@@ -284,7 +288,7 @@ class _HiloCarga(QThread):
 class Ventana(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PSD · Reportabilidad — Planta Santo Domingo")
+        self.setWindowTitle(f"PSD · Reportabilidad — Planta Santo Domingo · versión {VERSION}")
         self.resize(1360, 860)
         self.setMinimumSize(520, 380)
         self.setAcceptDrops(True)
@@ -334,6 +338,18 @@ class Ventana(QMainWindow):
         b = QPushButton("Generar bases mensuales")
         b.setToolTip("Reparte lo cargado por mes y crea/actualiza una base por mes en la carpeta compartida")
         b.clicked.connect(self.generar_bases)
+        top.addWidget(b)
+        b = QPushButton("Guardar reportes en carpeta compartida")
+        b.setToolTip("Deja el Excel y la presentación PPTX del mes seleccionado en la carpeta compartida (Reportes/AAAA-MM)")
+        b.clicked.connect(self.guardar_reportes_compartida)
+        top.addWidget(b)
+        b = QPushButton("Imprimir / PDF…")
+        b.setToolTip("Imprime la pestaña actual (gráficos y tabla) o la guarda como PDF")
+        b.clicked.connect(self.imprimir)
+        top.addWidget(b)
+        b = QPushButton(f"Versión {VERSION}")
+        b.setToolTip("Acerca de este programa")
+        b.clicked.connect(self.acerca_de)
         top.addWidget(b)
         top.addSpacing(14)
         self.lbl_fuentes = QLabel()
@@ -390,7 +406,7 @@ class Ventana(QMainWindow):
         root.addWidget(self.tabs, 1)
         self.p = {}
         for clave, titulo, kw in (
-                ("resumen", "Resumen", {"alto_fig": 3.4, "reparto": (2, 3), "estirar_ultima": True}), ("oper", "Operación", {"alto_fig": 6.2}), ("agua", "Agua de mar", {"alto_fig": 6.2}),
+                ("resumen", "Resumen", {"alto_fig": 3.4, "reparto": (2, 3), "estirar_ultima": True}), ("oper", "Operación", {"alto_fig": 6.2}), ("agua", "Agua de mar", {"alto_fig": 8.4}),
                 ("recep", "Recepción", {"alto_fig": 6.2}), ("lotes", "Lotes", {"alto_fig": 3.6, "reparto": (2, 3), "estirar_ultima": True}),
                 ("acopio", "Acopio", {"alto_fig": 6.2}),
                 ("leyes", "Leyes", {"alto_fig": 6.2}), ("rec", "Recuperación", {}),
@@ -1175,9 +1191,11 @@ class Ventana(QMainWindow):
         pg = self.p["agua"]
         pg.limpiar()
         dias = self.dias_vis(R)
-        axs = pg.fig.subplots(2, 2)
+        gs = pg.fig.add_gridspec(3, 2)
+        axs = [[pg.fig.add_subplot(gs[0, 0]), pg.fig.add_subplot(gs[0, 1])], [pg.fig.add_subplot(gs[1, 0]), pg.fig.add_subplot(gs[1, 1])]]
+        a_tot = pg.fig.add_subplot(gs[2, :])
         if not dias or not any(r["agua_ta"] + r["agua_tb"] for r in dias):
-            for a in axs.flat:
+            for a in (axs[0][0], axs[0][1], axs[1][0], axs[1][1]):
                 vacio(a, "Sin consumo de agua de mar en el Reporte Jefe de Turno" if a is axs[0][0] else "")
             pg.llenar([], [])
             pg.dibujar()
@@ -1218,6 +1236,17 @@ class Ventana(QMainWindow):
         a.set_title("m³ de agua por hora de molino operando (m³/h)")
         a.legend(loc="upper left", ncols=2)
         eje_dias(a, dias)
+        a = a_tot
+        tot = [r["agua_ta"] + r["agua_tb"] for r in dias]
+        a.bar(x, tot, color=AQUA, width=0.7)
+        con = [v for v in tot if v > 0]
+        if con:
+            prom = sum(con) / len(con)
+            a.axhline(prom, color=PLAN, linestyle="--", linewidth=1.2, label=f"Promedio diario {fn(prom, 0)} m³")
+            a.legend(loc="upper left")
+        a.set_title("Consumo diario total de agua de mar (m³/día)")
+        eje_dias(a, dias)
+        Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{fn(v, 0)} m³ en el día") for i, v in enumerate(tot) if v > 0])
         filas, ca, cb = [], 0.0, 0.0
         for r in dias:
             ca += r["agua_ta"]
@@ -1869,15 +1898,62 @@ class Ventana(QMainWindow):
         dlg.exec()
         dlg.deleteLater()
 
-    def exportar_ppt(self):
+    def acerca_de(self):
+        QMessageBox.information(
+            self, "Acerca de",
+            f"PSD · Reportabilidad — Planta Santo Domingo\n\nVersión: {VERSION}\n"
+            "Las versiones numeradas (v22, v23, …) coinciden con los Releases de GitHub.\n"
+            "«desarrollo» = ejecutado desde el código fuente (python psd_app.py).")
+
+    def imprimir(self):
+        """Imprime (o guarda como PDF) la pestaña actual: título, gráficos y tabla."""
+        import base64
+        import io
+        from PySide6.QtGui import QTextDocument, QPageLayout
+        from PySide6.QtPrintSupport import QPrinter, QPrintDialog
+        pg = self.tabs.currentWidget()
+        if not hasattr(pg, "fig"):
+            return
+        titulo = self.tabs.tabText(self.tabs.currentIndex())
+        mes = core.clave_mes(self.datos.mes) if getattr(self.datos, "mes", None) else "todos los datos"
+        html = [f"<h2>PSD · Reportabilidad — {titulo}</h2><p>Mes: {mes} · versión {VERSION} · "
+                f"{dt.datetime.now():%d-%m-%y %H:%M}</p>"]
+        try:
+            buf = io.BytesIO()
+            pg.fig.savefig(buf, format="png", dpi=130, facecolor="white")
+            html.append('<p><img src="data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode() +
+                        '" width="1000"></p>')
+        except Exception:
+            pass
+        t = getattr(pg, "tabla", None)
+        if t is not None and t.columnCount():
+            html.append('<table border="1" cellspacing="0" cellpadding="3" style="font-size:8pt"><tr>' +
+                        "".join(f"<th>{t.horizontalHeaderItem(j).text()}</th>" for j in range(t.columnCount())) + "</tr>")
+            for i in range(t.rowCount()):
+                html.append("<tr>" + "".join(
+                    f"<td>{t.item(i, j).text() if t.item(i, j) else ''}</td>" for j in range(t.columnCount())) + "</tr>")
+            html.append("</table>")
+        pr = QPrinter(QPrinter.HighResolution)
+        pr.setPageOrientation(QPageLayout.Landscape)
+        dlg = QPrintDialog(pr, self)
+        dlg.setWindowTitle("Imprimir / guardar como PDF")
+        if dlg.exec() != QPrintDialog.Accepted:
+            return
+        doc = QTextDocument()
+        doc.setHtml("".join(html))
+        doc.print_(pr)
+
+    def exportar_ppt(self, ruta=None):
         if not self.R:
             QMessageBox.information(self, "Presentación", "Cargue primero los datos del mes.")
-            return
+            return False
         ym = self.datos.mes
-        nombre = "KPI_Planta" + (f"_{core.clave_mes(ym)}" if ym else "") + ".pptx"
-        ruta, _ = QFileDialog.getSaveFileName(self, "Guardar presentación", nombre, "PowerPoint (*.pptx)")
-        if not ruta:
-            return
+        avisar = ruta is None
+        if ruta is None:
+            nombre = "KPI_Planta" + (f"_{core.clave_mes(ym)}" if ym else "") + ".pptx"
+            ruta, _ = QFileDialog.getSaveFileName(self, "Guardar presentación", nombre, "PowerPoint (*.pptx)")
+            if not ruta:
+                return False
         try:
             import psd_pptx
             meses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre",
@@ -1885,16 +1961,51 @@ class Ventana(QMainWindow):
             psd_pptx.generar(self.R, ruta, meses[ym[1] - 1] if ym else None)
         except Exception as e:
             QMessageBox.warning(self, "Presentación", f"No se pudo generar la presentación:\n{e}")
-            return
-        QMessageBox.information(self, "Presentación", f"Presentación guardada en:\n{ruta}")
+            return False
+        if avisar:
+            QMessageBox.information(self, "Presentación", f"Presentación guardada en:\n{ruta}")
+        return True
 
-    def exportar(self):
+    def guardar_reportes_compartida(self):
+        """Guarda el Excel y la presentación del mes seleccionado en la carpeta compartida (Reportes/AAAA-MM)."""
+        if not self.R:
+            QMessageBox.information(self, "Guardar reportes", "Cargue primero los datos del mes.")
+            return
+        carpeta = self.carpeta_compartida()
+        if not carpeta:
+            self.elegir_carpeta_compartida()
+            carpeta = self.carpeta_compartida()
+            if not carpeta:
+                return
+        ym = self.datos.mes
+        clave = core.clave_mes(ym) if ym else "todos"
+        dest = os.path.join(carpeta, "Reportes", clave)
+        try:
+            os.makedirs(dest, exist_ok=True)
+            x = os.path.join(dest, f"PSD_Reportabilidad_{clave}.xlsx")
+            p = os.path.join(dest, f"KPI_Planta_{clave}.pptx")
+            self.exportar(x)
+            ok = self.exportar_ppt(p)
+        except Exception as ex:
+            QMessageBox.warning(self, "Guardar reportes", f"No se pudo guardar en la carpeta compartida:\n{ex}")
+            return
+        QMessageBox.information(
+            self, "Guardar reportes",
+            f"Guardado en la carpeta compartida:\n{dest}\n\n• {os.path.basename(x)}\n" +
+            (f"• {os.path.basename(p)}" if ok else "• (la presentación no se pudo generar)") +
+            "\n\nSi ya existían archivos del mes, se reemplazaron.")
+
+    def exportar(self, ruta=None):
         if not self.R:
             return
-        ruta, _ = QFileDialog.getSaveFileName(self, "Guardar informe",
-            "PSD_Reportabilidad" + (f"_{core.clave_mes(self.datos.mes)}" if self.datos.mes else "") + ".xlsx", "Excel (*.xlsx)")
-        if not ruta:
-            return
+        if ruta is None:
+            ruta, _ = QFileDialog.getSaveFileName(self, "Guardar informe",
+                "PSD_Reportabilidad" + (f"_{core.clave_mes(self.datos.mes)}" if self.datos.mes else "") + ".xlsx", "Excel (*.xlsx)")
+            if not ruta:
+                return
+            avisar = True
+        else:
+            avisar = False
         from openpyxl import Workbook
         self.pg_comp()
         R, K = self.R, self.R.K
@@ -1915,7 +2026,8 @@ class Ventana(QMainWindow):
             for i in range(t.rowCount()):
                 w.append([t.item(i, j).text() for j in range(t.columnCount())])
         wb.save(ruta)
-        QMessageBox.information(self, "Exportado", f"Informe guardado en:\n{ruta}")
+        if avisar:
+            QMessageBox.information(self, "Exportado", f"Informe guardado en:\n{ruta}")
 
 
 def aplicar_tema(app):
