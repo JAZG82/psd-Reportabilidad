@@ -1948,8 +1948,8 @@ class Ventana(QMainWindow):
             QMessageBox.information(self, "Presentación", "Cargue primero los datos del mes.")
             return False
         ym = self.datos.mes
-        avisar = ruta is None
-        if ruta is None:
+        avisar = not isinstance(ruta, str)   # clicked(bool) llega como ruta=False
+        if avisar:
             nombre = "KPI_Planta" + (f"_{core.clave_mes(ym)}" if ym else "") + ".pptx"
             ruta, _ = QFileDialog.getSaveFileName(self, "Guardar presentación", nombre, "PowerPoint (*.pptx)")
             if not ruta:
@@ -1998,7 +1998,7 @@ class Ventana(QMainWindow):
     def exportar(self, ruta=None):
         if not self.R:
             return
-        if ruta is None:
+        if not isinstance(ruta, str):      # clicked(bool) llega como ruta=False
             ruta, _ = QFileDialog.getSaveFileName(self, "Guardar informe",
                 "PSD_Reportabilidad" + (f"_{core.clave_mes(self.datos.mes)}" if self.datos.mes else "") + ".xlsx", "Excel (*.xlsx)")
             if not ruta:
