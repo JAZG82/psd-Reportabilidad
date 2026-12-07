@@ -968,15 +968,18 @@ def calcular(d, plan=None):
     R.pareto = sorted((v for v in par.values() if v["n"]), key=lambda v: -v["horas"])
 
     # --- agua de mar consumida (m3, Reporte Jefe de Turno R(1) col. 27-29)
+    # m3/t solo con días en que hubo agua Y molienda (evita agua sin tonelaje, p. ej. 24-nov)
     ag = sum(r["agua_ta"] + r["agua_tb"] for r in D)
+    ag_m = sum(r["agua_ta"] + r["agua_tb"] for r in D if r["mol_ta"] + r["mol_tb"] > 0)
     mol_ag = sum(r["mol_ta"] + r["mol_tb"] for r in D if r["agua_ta"] + r["agua_tb"] > 0)
     R.K["agua_m3"] = ag
-    R.K["agua_m3t"] = (ag / mol_ag) if mol_ag > 0 else None
+    R.K["agua_m3t"] = (ag_m / mol_ag) if mol_ag > 0 else None
     for t in ("ta", "tb"):
         a_t = sum(r["agua_" + t] for r in D)
+        a_tm = sum(r["agua_" + t] for r in D if r["mol_" + t] > 0)
         m_t = sum(r["mol_" + t] for r in D if r["agua_" + t] > 0)
         R.K["agua_" + t] = a_t
-        R.K["agua_m3t_" + t] = (a_t / m_t) if m_t > 0 else None
+        R.K["agua_m3t_" + t] = (a_tm / m_t) if m_t > 0 else None
     R.K["agua_dias"] = sum(1 for r in D if r["agua_ta"] + r["agua_tb"] > 0)
 
     # --- conciliación Jefe de Turno vs lotes (húmedo por día)

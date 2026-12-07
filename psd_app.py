@@ -106,18 +106,42 @@ class Hover:
             self.canvas.draw_idle()
 
 
+def _letras_turno(ax, pos, letras, tam=6.5):
+    """Letras de turno (A/B) bajo cada barra/punto; las fechas quedan en el eje mayor, más abajo."""
+    ax.set_xticks(pos, minor=True)
+    ax.set_xticklabels(letras, minor=True)
+    ax.tick_params(axis="x", which="minor", labelsize=tam, length=0, pad=1)
+    ax.tick_params(axis="x", which="major", length=0, pad=9)
+
+
 def eje_turnos(ax, filas, cada=2):
-    ticks = [i for i, r in enumerate(filas) if r["turno"] == "TA" and r["fecha"].day % cada == 1]
+    """Eje por turno: letra del turno bajo cada punto y la fecha centrada en el par TA/TB del día."""
+    n = len(filas)
+    ticks, labels = [], []
+    for i, r in enumerate(filas):
+        if r["turno"] == "TA" and r["fecha"].day % cada == 1:
+            par = i + 1 < n and filas[i + 1]["turno"] == "TB" and filas[i + 1]["fecha"] == r["fecha"]
+            ticks.append(i + (0.5 if par else 0))
+            labels.append(r["fecha"].strftime("%d-%m"))
     ax.set_xticks(ticks)
-    ax.set_xticklabels([filas[i]["fecha"].strftime("%d-%m") for i in ticks])
-    ax.set_xlim(-1, len(filas))
+    ax.set_xticklabels(labels)
+    if n <= 72:
+        _letras_turno(ax, list(range(n)), [r["turno"][-1] for r in filas])
+    ax.set_xlim(-1, n)
 
 
-def eje_dias(ax, dias, cada=2):
+def eje_dias(ax, dias, cada=2, grupo=None):
+    """Eje por día. Con grupo=ancho de barra (barras TA|TB lado a lado) se rotula A y B bajo cada barra."""
     ticks = [i for i, r in enumerate(dias) if r["fecha"].day % cada == 1]
     ax.set_xticks(ticks)
     ax.set_xticklabels([dias[i]["fecha"].strftime("%d-%m") for i in ticks])
     ax.set_xlim(-0.8, len(dias) - 0.2)
+    if grupo and len(dias) <= 36:
+        pos, let = [], []
+        for i in range(len(dias)):
+            pos += [i - grupo / 2, i + grupo / 2]
+            let += ["A", "B"]
+        _letras_turno(ax, pos, let, 6)
 
 
 def linea_plan(ax, y, texto, abajo=False):
@@ -1161,7 +1185,7 @@ class Ventana(QMainWindow):
         a.bar([i + w / 2 for i in x], [r["agua_tb"] for r in dias], color=C_TB, width=w, label="TB")
         a.set_title("Agua de mar consumida por turno (m³)")
         a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias)
+        eje_dias(a, dias, grupo=w)
         Hover(pg.canvas, a, [(i, max(r["agua_ta"], r["agua_tb"]), f"{fd(r['fecha'])}\nTA {fn(r['agua_ta'], 0)} m³\nTB {fn(r['agua_tb'], 0)} m³\ntotal {fn(r['agua_ta'] + r['agua_tb'], 0)} m³")
                              for i, r in enumerate(dias)])
         a = axs[1][2]
@@ -1207,7 +1231,7 @@ class Ventana(QMainWindow):
         a.bar([i + w / 2 for i in x], [r["agua_tb"] for r in dias], color=C_TB, width=w, label="TB")
         a.set_title("Consumo de agua de mar por turno (m³)")
         a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias)
+        eje_dias(a, dias, grupo=w)
         Hover(pg.canvas, a, [(i, max(r["agua_ta"], r["agua_tb"]),
                               f"{fd(r['fecha'])}\nTA {fn(r['agua_ta'], 0)} m³\nTB {fn(r['agua_tb'], 0)} m³") for i, r in enumerate(dias)])
         a = axs[0][1]
