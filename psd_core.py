@@ -168,6 +168,7 @@ class Datos:
         self.rep_multiples = []
         self.asignacion = []              # Control Muestras: turno -> N° Met por corriente
         self.codigos_raros = []
+        self.dups_control = []
         self.avisos_cons = []
         self.mes = None
         self.mes_sel = None               # mes elegido por el usuario (None = el más reciente con molienda)
@@ -226,6 +227,8 @@ class Datos:
                               [a for a in t.asignacion if ok(a["fecha"])]
             self.codigos_raros = [c for c in self.codigos_raros if _ym(c[0]) not in meses] + \
                                  [c for c in t.codigos_raros if ok(c[0])]
+            self.dups_control = [c for c in self.dups_control if _ym(c[0]) not in meses] + \
+                                [c for c in getattr(t, "dups_control", []) if ok(c[0])]
         else:
             for att in (("p80_ro", "p80_cn") if tipo == "p80" else ("oficial",)):
                 nuevo = [x for x in getattr(t, att) if ok(x["fecha"])]
@@ -457,10 +460,29 @@ class Datos:
         ws = wb["Ingresar Datos"]
         self.asignacion = []
         self.codigos_raros = []
+        self.dups_control = []
+        ncols = min(ws.max_column, 40)
+        nombres = {}
+        for c in range(4, ncols + 1):
+            h = " ".join(str(ws.cell(3, c).value or "").split())
+            nombres[c] = h or f"columna {c}"
+        nombres_proc = {nombres[c] for c in range(4, min(14, ncols + 1))}
         for r in range(5, ws.max_row + 1):
             d, t = fecha(ws.cell(r, 2).value), turno(ws.cell(r, 3).value)
             if not d or not t:
                 continue
+            vistos = {}
+            for c in range(4, ncols + 1):
+                vv = ws.cell(r, c).value
+                if vv in (None, "", "\xa0"):
+                    continue
+                m_ = RE_MET.search(str(vv).upper())
+                if m_:
+                    vistos.setdefault(int(m_.group(1)), []).append(nombres[c])
+            for n_, cols_ in vistos.items():
+                # solo se avisa si el código está en una corriente del proceso (cols. D..M) y también en otra distinta
+                if len(set(cols_)) > 1 and any(nm in nombres_proc for nm in cols_):
+                    self.dups_control.append((d, t, n_, sorted(set(cols_))))
             reg = dict(fecha=d, turno=t)
             for clave, col in (("cab", 4), ("conc", 9), ("rel", 13)):
                 v = ws.cell(r, col).value
@@ -511,6 +533,7 @@ class Datos:
         # lotes de concentrado: tonelaje oficial + ley del Log por N° Met
         self.usados = {a[k] for a in self.asignacion if enmes(a["fecha"]) for k in ("cab", "conc", "rel") if a[k]}
         self.raros_mes = [c for c in self.codigos_raros if enmes(c[0])]
+        self.dups_mes = [c for c in getattr(self, "dups_control", []) if enmes(c[0])]
         self.lotes = []
         for o in self.oficial:
             if not enmes(o["fecha"]):
@@ -744,6 +767,7 @@ def calcular_recepcion(d, R):
 
 
 # ---------------------------------------------------------------- cálculo
+CAB_MAX_CUT = 5.0   # %CuT: una ley de alimentación sobre este valor se considera fuera de rango
 PLAN_DEFECTO = dict(molienda=21300.0, ley=1.14, rec=77.0, ley_conc=23.0, dias=30, rec_in_min=0.0, rec_in_max=0.0)   # 0 = sin plan
 
 
@@ -815,19 +839,29 @@ def calcular(d, plan=None):
         if d.mes and (f.year, f.month) != d.mes:
             continue
         cab, conc, rel = x.get("cab_cut"), x.get("conc_cut"), x.get("rel_cut")
+        cab_cus_x = x.get("cab_cus")
+        cab_anom = cab is not None and cab > CAB_MAX_CUT
+        if cab_anom:
+            n_met = x.get("met_cab")
+            R.issues.append(("alta", "Ley de cabeza fuera de rango",
+                             f"{fmt_fecha(f)} {t}: cabeza {fx(cab, 2)} % CuT"
+                             + (f" (Met-{n_met})" if n_met else "")
+                             + f" > {fx(CAB_MAX_CUT, 1)} %; no se grafica ni entra a promedios. "
+                               "Revisar el código Met asignado a la alimentación"))
+            cab, cab_cus_x = None, None
         rec = rec_dos_productos(cab, conc, rel)
-        cab_in = insoluble(cab, x.get("cab_cus"))
+        cab_in = insoluble(cab, cab_cus_x)
         conc_in = insoluble(conc, x.get("conc_cus"))
         rel_in = insoluble(rel, x.get("rel_cus"))
         rec_in = rec_dos_productos(cab_in, conc_in, rel_in)
         if cab and rel is not None and rel >= cab:
             R.issues.append(("alta", "Relave anómalo",
                              f"{fmt_fecha(f)} {t}: relave {fx(rel, 2)} % ≥ cabeza {fx(cab, 2)} % (revisar códigos Met imputados)"))
-        if (molido or 0) > 0 and not cab and "log" in d.fuentes:
+        if (molido or 0) > 0 and not cab and not cab_anom and "log" in d.fuentes:
             R.issues.append(("media", "Molienda sin ley de cabeza",
                              f"{fmt_fecha(f)} {t}: {fx(molido, 0)} t molidas sin ley de cabeza"))
         filas.append(dict(fecha=f, turno=t, molido=molido or 0.0,
-                          horas=x.get("horas_molino"), cab=cab, cab_cus=x.get("cab_cus"),
+                          horas=x.get("horas_molino"), cab=cab, cab_cus=cab_cus_x,
                           conc=conc, rel=rel, rec=rec, cab_in=cab_in, conc_in=conc_in, rel_in=rel_in, rec_in=rec_in,
                           m100=x.get("m100_molino"), mibc=x.get("mibc"), pac=x.get("pac"),
                           pq733=x.get("pq733"), pq510=x.get("pq510"), dowf=x.get("dowf"),
@@ -837,6 +871,10 @@ def calcular(d, plan=None):
         nom = {"cab": "cabeza", "conc": "concentrado", "rel": "relave"}[clave]
         R.issues.append(("alta", "Muestra sin ley en el Log",
                          f"{fmt_fecha(f)} {t}: Met-{n} ({nom}) asignada en Control Muestras pero sin CuT en el Log"))
+    for f, t, n_, cols_ in d.dups_mes:
+        R.issues.append(("alta", "Código de muestra duplicado en Control Muestras",
+                         f"{fmt_fecha(f)} {t}: Met-{n_} está ingresado en {len(cols_)} corrientes del mismo turno "
+                         f"({' / '.join(cols_)}); solo una puede ser correcta"))
     for f, t, clave, v in d.raros_mes:
         R.issues.append(("media", "Código no reconocido en Control Muestras",
                          f"{fmt_fecha(f)} {t} ({clave}): «{v}»"))
@@ -1370,7 +1408,8 @@ def seccion_mes(d, tipo, ym):
         return dict(turnos=ts, dias=[[f, dict(x)] for f, x in d.dias.items() if en(f)])
     if tipo == "control":
         return dict(asignacion=[dict(a) for a in d.asignacion if en(a["fecha"])],
-                    raros=[list(c) for c in d.codigos_raros if en(c[0])])
+                    raros=[list(c) for c in d.codigos_raros if en(c[0])],
+                    dups=[[c[0], c[1], c[2], list(c[3])] for c in d.dups_control if en(c[0])])
     if tipo == "p80":
         return dict(p80_ro=[p for p in d.p80_ro if en(p["fecha"])], p80_cn=[p for p in d.p80_cn if en(p["fecha"])])
     return dict(oficial=[o for o in d.oficial if en(o["fecha"])])
@@ -1386,6 +1425,7 @@ def _aplicar_seccion(d, tipo, sec):
     elif tipo == "control":
         t.asignacion = sec.get("asignacion", [])
         t.codigos_raros = [tuple(c) for c in sec.get("raros", [])]
+        t.dups_control = [(c[0], c[1], c[2], list(c[3])) for c in sec.get("dups", [])]
     elif tipo == "p80":
         t.p80_ro, t.p80_cn = sec.get("p80_ro", []), sec.get("p80_cn", [])
     else:

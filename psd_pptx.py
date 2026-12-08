@@ -146,6 +146,19 @@ def _estilo_grafico(ch, leyenda=True, tam=9):
     ch.value_axis.format.line.fill.background()
 
 
+def _etiquetas(ch, dec=1, tam=7, apilado=False):
+    """Valor de cada columna sobre ella (en apiladas, dentro del segmento; los ceros no se rotulan)."""
+    pl_ = ch.plots[0]
+    pl_.has_data_labels = True
+    dl = pl_.data_labels
+    dl.font.size = Pt(tam)
+    dl.number_format = ("#,##0" if dec == 0 else "0." + "0" * dec) + ";-0;;"
+    dl.number_format_is_linked = False
+    dl.position = XL_LABEL_POSITION.INSIDE_END if apilado else XL_LABEL_POSITION.OUTSIDE_END
+    if apilado:
+        dl.font.color.rgb = RGBColor(255, 255, 255)
+
+
 def _colorear(serie, color):
     serie.format.fill.solid()
     serie.format.fill.fore_color.rgb = _rgb(color)
@@ -202,9 +215,6 @@ def generar(R, ruta, etiqueta_mes=None):
         ("Ley Cu insoluble (pond.)", _fn(cin, 2), "% CuI"),
         ("% alimentación soluble", _fn(sol_pct, 1), "%"),
         ("% alimentación insoluble", _fn(100 - sol_pct if sol_pct is not None else None, 1), "%"),
-        ("Agua de mar consumida", _fn(K.get("agua_m3"), 0), "m³"),
-        ("Agua de mar turno A / turno B", f"{_fn(K.get('agua_ta'), 0)} / {_fn(K.get('agua_tb'), 0)}", "m³"),
-        ("Agua de mar por tonelada molida", _fn(K.get("agua_m3t"), 2), "m³/t"),
     ], titulo=f"1 · ALIMENTACIÓN A PLANTA (Molino 04) · {ini} → {fin}", alto=250000)
     _tabla(sl, 274320, 3720000, 5486399, [3.3, 1.3, 1.1], ["Indicador", "Valor", "Unidad"], [
         ("Tonelaje filtrado húmedo", _fn(K.get("wet"), 1), "t"),
@@ -215,10 +225,8 @@ def generar(R, ruta, etiqueta_mes=None):
     ], titulo="2 · MATERIAL FILTRADO (concentrado)", alto=250000)
     _tabla(sl, 5943600, 3720000, 5486399, [3.3, 1.3, 1.1], ["Indicador", "Valor", "Unidad"], [
         ("Recuperación Cu total (balance de masa)", _fn(K.get("rec_bm"), 1), "%"),
-        ("Recuperación Cu total (por leyes)", _fn(K.get("rec_leyes"), 1), "%"),
         ("Recuperación Cu soluble", _fn(rec_s, 1), "%"),
         ("Recuperación Cu insoluble (balance de masa)", _fn(K.get("rec_in_bm"), 1), "%"),
-        ("Recuperación Cu insoluble (por leyes)", _fn(K.get("rec_in_leyes"), 1), "%"),
     ], titulo="3 · RECUPERACIONES", alto=250000)
     _nota(sl, 274320, 5500000, 11000000, 500000,
           "Recuperación por balance de masa = Cu fino filtrado / Cu fino alimentado. Cu insoluble = CuT − CuS. "
@@ -268,6 +276,7 @@ def generar(R, ruta, etiqueta_mes=None):
         for s, c in zip(ch.plots[0].series, (TEAL, NARANJA, "7F7F7F")):
             _colorear(s, c)
         ch.plots[0].gap_width = 40
+        _etiquetas(ch, 0, 6, apilado=True)
         k = rec["kpi"]
         recibido = (k["hef"] or 0) + (k["otros"] or 0)
         otros_mat = mol - recibido if mol else None
@@ -286,38 +295,37 @@ def generar(R, ruta, etiqueta_mes=None):
     else:
         _nota(sl, 1000000, 2500000, 10000000, 600000, "Sin datos de recepción cargados para este mes.", 14)
 
-    # 4 · Leyes de lotes
+    # 4 · Leyes de lotes chancados (mineral recibido en el mes)
     sl = _diapo(prs, "Leyes Lotes Chancado")
-    lotes = [l for l in R.lotes if l.get("cut")]
+    lotes = sorted([l for l in (rec.get("lotes") or []) if l.get("cut")],
+                   key=lambda l: (l["fecha"] or l["fecha_ult"] or dt.date(1970, 1, 1), l["lote"]))
     if lotes:
         cd = CategoryChartData()
-        cd.categories = [f"{l['fecha'].day:02d}{l['turno']}" for l in lotes]
-        cd.add_series("Ley CuT concentrado (%)", [round(l["cut"], 2) for l in lotes])
-        gf = sl.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Emu(900000), Emu(1300000), Emu(10400000), Emu(4300000), cd)
+        cd.categories = [l["lote"].replace("Lote ", "").replace("Especial ", "E") for l in lotes]
+        cd.add_series("Ley CuT del lote (%)", [round(l["cut"], 2) for l in lotes])
+        gf = sl.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Emu(700000), Emu(1300000), Emu(10800000), Emu(4300000), cd)
         ch = gf.chart
         _estilo_grafico(ch, leyenda=False)
         ch.has_title = True
-        ch.chart_title.text_frame.text = f"Ley CuT del concentrado por lote (%) · objetivo {_fn(pl['ley_conc'], 0)}%"
+        ch.chart_title.text_frame.text = f"Ley CuT por lote chancado del mes (%) · plan de alimentación {_fn(pl['ley'], 2)}%"
         ch.chart_title.text_frame.paragraphs[0].runs[0].font.size = Pt(11)
-        s = ch.plots[0].series[0]
-        _colorear(s, TEAL)
-        for i, l in enumerate(lotes):          # lotes bajo el objetivo en naranja
-            if l["cut"] < pl["ley_conc"]:
-                pt = s.points[i]
+        s_ = ch.plots[0].series[0]
+        _colorear(s_, TEAL)
+        for i, l in enumerate(lotes):          # lotes bajo el plan de ley de alimentación en naranja
+            if l["cut"] < pl["ley"]:
+                pt = s_.points[i]
                 pt.format.fill.solid()
                 pt.format.fill.fore_color.rgb = _rgb(NARANJA)
-        pl_ = ch.plots[0]
-        pl_.gap_width = 40
-        pl_.has_data_labels = True
-        pl_.data_labels.font.size = Pt(8)
-        pl_.data_labels.number_format = "0.0"
-        pl_.data_labels.number_format_is_linked = False
-        pl_.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
-        _nota(sl, 900000, 5700000, 10400000, 500000,
-              f"{K.get('lotes_bajo_obj', 0)} de {K.get('lotes_con_ley', 0)} lotes con ley bajo el objetivo de "
-              f"{_fn(pl['ley_conc'], 0)}% CuT (en naranja). Etiqueta = día y turno del lote.", 10)
+        ch.plots[0].gap_width = 40
+        _etiquetas(ch, 2, 8)
+        sin = len([l for l in (rec.get("lotes") or []) if not l.get("cut")])
+        bajo = sum(1 for l in lotes if l["cut"] < pl["ley"])
+        _nota(sl, 700000, 5700000, 10800000, 500000,
+              f"{bajo} de {len(lotes)} lotes con ley bajo el plan de alimentación ({_fn(pl['ley'], 2)}% CuT, en naranja). "
+              f"Etiqueta = N° de lote (E = especial)."
+              + (f" {sin} lotes sin ley en el Log no se muestran." if sin else ""), 10)
     else:
-        _nota(sl, 1000000, 2500000, 10000000, 600000, "Sin lotes con ley para este mes.", 14)
+        _nota(sl, 1000000, 2500000, 10000000, 600000, "Sin lotes chancados con ley para este mes.", 14)
 
     # 5 · Alimentación planta por turno
     sl = _diapo(prs, "Alimentación Planta")
@@ -336,6 +344,7 @@ def generar(R, ruta, etiqueta_mes=None):
         _colorear(ch.plots[0].series[0], TEAL)
         _colorear(ch.plots[0].series[1], NARANJA)
         ch.plots[0].gap_width = 40
+        _etiquetas(ch, 2, 6)
         _nota(sl, 700000, 4900000, 10800000, 700000,
               f"Ley de cabeza CuT por turno (muestreo de metro de correa). Promedio del mes {_fn(cab, 2)}% "
               f"vs plan {_fn(pl['ley'], 2)}%. Cu insoluble = CuT − CuS; promedio del mes {_fn(cin, 2)}%. {len(ts)} turnos con ley.", 10)
@@ -371,6 +380,7 @@ def generar(R, ruta, etiqueta_mes=None):
         _colorear(ch.plots[0].series[0], "7F9DB5")
         _colorear(ch.plots[0].series[1], TEAL)
         ch.plots[0].gap_width = 40
+        _etiquetas(ch, 0, 6)
         _nota(sl, 700000, 5300000, 10800000, 600000,
               f"Total del mes: {_fn(sum(z['wet'] for z in por_t.values()), 1)} t húmedas · "
               f"{_fn(sum(z['dry'] for z in por_t.values()), 1)} t secas en {len(ks)} turnos con filtrado "
@@ -385,24 +395,18 @@ def generar(R, ruta, etiqueta_mes=None):
         cd = CategoryChartData()
         cd.categories = [f"{f.day:02d}{t}" for f, t in kl]
         cd.add_series("Cu total (%)", [round(por_t[k]["cu"] / por_t[k]["dl"], 2) for k in kl])
-        cd.add_series("Cu soluble (%)", [round(por_t[k]["cus"] / por_t[k]["dl"], 2) if por_t[k]["cus"] else None for k in kl])
-        cd.add_series("Cu insoluble (%)", [round((por_t[k]["cu"] - por_t[k]["cus"]) / por_t[k]["dl"], 2) if por_t[k]["cus"] else None
-                                            for k in kl])
-        gf = sl.shapes.add_chart(XL_CHART_TYPE.LINE_MARKERS, Emu(700000), Emu(1250000), Emu(10800000), Emu(3900000), cd)
+        gf = sl.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Emu(700000), Emu(1250000), Emu(10800000), Emu(3900000), cd)
         ch = gf.chart
         _estilo_grafico(ch)
         ch.has_title = True
-        ch.chart_title.text_frame.text = "Ley del concentrado filtrado por turno (%, ponderada por tonelaje seco)"
+        ch.chart_title.text_frame.text = "Ley de cobre total del concentrado filtrado por turno (% CuT, ponderada por tonelaje seco)"
         ch.chart_title.text_frame.paragraphs[0].runs[0].font.size = Pt(11)
-        for s, c in zip(ch.plots[0].series, (TEAL, "7F7F7F", NARANJA)):
-            s.format.line.color.rgb = _rgb(c)
-            s.format.line.width = Pt(2)
-            s.smooth = False
-            s.marker.format.fill.solid()
-            s.marker.format.fill.fore_color.rgb = _rgb(c)
+        _colorear(ch.plots[0].series[0], TEAL)
+        ch.plots[0].gap_width = 40
+        _etiquetas(ch, 1, 7)
         _nota(sl, 700000, 5300000, 10800000, 600000,
-              f"Promedio del mes: CuT {_fn(K.get('conc'), 2)}% · CuI {_fn(K.get('conc_in'), 2)}% (objetivo CuT "
-              f"{_fn(pl['ley_conc'], 0)}%). Cu insoluble = CuT − CuS. Turnos sin CuS quedan sin punto de soluble/insoluble.", 10)
+              f"Promedio del mes: CuT {_fn(K.get('conc'), 2)}% (objetivo {_fn(pl['ley_conc'], 0)}% CuT). "
+              "Ley ponderada por tonelaje seco de los lotes del turno.", 10)
     else:
         _nota(sl, 1000000, 2500000, 10000000, 600000, "Sin leyes de concentrado filtrado para este mes.", 14)
 
@@ -489,6 +493,7 @@ def generar(R, ruta, etiqueta_mes=None):
         for s, c in zip(ch.plots[0].series, (TEAL, NARANJA)):
             _colorear(s, c)
         ch.plots[0].gap_width = 40
+        _etiquetas(ch, 0, 6)
         dias_ag = [r for r in D if r["agua_ta"] + r["agua_tb"] > 0]
         mx = max(dias_ag, key=lambda r: r["agua_ta"] + r["agua_tb"])
         ta = sum(r["agua_ta"] for r in D)

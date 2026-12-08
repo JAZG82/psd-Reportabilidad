@@ -9,12 +9,12 @@ import sys
 import datetime as dt
 
 from PySide6.QtCore import Qt, QTimer, QSettings, QUrl, QDate, QThread, Signal, QEventLoop
-from PySide6.QtGui import QColor, QFont, QDesktopServices
+from PySide6.QtGui import QColor, QFont, QDesktopServices, QAction
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QComboBox,
     QPushButton, QLabel, QFileDialog, QTableWidget, QTableWidgetItem,
     QDoubleSpinBox, QSpinBox, QMessageBox, QSplitter, QAbstractItemView,
-    QHeaderView, QFrame, QDialog, QPlainTextEdit, QLineEdit, QDateEdit, QTabWidget)
+    QHeaderView, QFrame, QDialog, QPlainTextEdit, QLineEdit, QDateEdit, QToolButton, QMenu)
 
 import matplotlib
 matplotlib.use("QtAgg")
@@ -167,6 +167,17 @@ def filas_con_datos(tv, claves):
 
 
 # ------------------------------------------------------------- página genérica
+class MenuPersistente(QMenu):
+    """Menú que no se cierra al marcar/desmarcar una opción (para elegir varios gráficos seguidos)."""
+
+    def mouseReleaseEvent(self, e):
+        a = self.actionAt(e.pos())
+        if a is not None and a.isCheckable():
+            a.trigger()
+            return
+        super().mouseReleaseEvent(e)
+
+
 class Pagina(QWidget):
     """Gráfico arriba (con barra de herramientas) y tabla abajo."""
 
@@ -186,8 +197,20 @@ class Pagina(QWidget):
             cont = QWidget()
             v = QVBoxLayout(cont)
             v.setContentsMargins(0, 0, 0, 0)
-            v.addWidget(Toolbar(self.canvas, self))
+            barra = QHBoxLayout()
+            barra.setContentsMargins(0, 0, 0, 0)
+            barra.addWidget(Toolbar(self.canvas, self), 1)
+            self.btn_graf = QToolButton()
+            self.btn_graf.setText("Gráficos ▾")
+            self.btn_graf.setToolTip("Elegir qué gráficos ver (uno solo, varios o todos). Al imprimir se usa esta selección.")
+            self.btn_graf.setPopupMode(QToolButton.InstantPopup)
+            self.menu_graf = MenuPersistente(self.btn_graf)
+            self.btn_graf.setMenu(self.menu_graf)
+            barra.addWidget(self.btn_graf)
+            v.addLayout(barra)
             v.addWidget(self.canvas, 1)
+            self._sel = None          # None = todos; si no, conjunto de títulos visibles
+            self._grupos = []
             self.split.addWidget(cont)
         self.tabla = QTableWidget()
         self.tabla.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -228,9 +251,106 @@ class Pagina(QWidget):
     def limpiar(self):
         if self.fig is not None:
             self.fig.clear()
+            try:
+                self.fig.set_layout_engine("constrained")
+            except Exception:
+                pass
+
+    # -- selección de gráficos ------------------------------------------------
+    def _detectar_grupos(self):
+        """Agrupa los ejes por posición (un eje gemelo comparte posición con su principal)."""
+        grupos = {}
+        for ax in self.fig.axes:
+            p = ax.get_subplotspec()
+            clave = (p.rowspan.start, p.rowspan.stop, p.colspan.start, p.colspan.stop, id(p.get_gridspec())) if p else id(ax)
+            grupos.setdefault(clave, []).append(ax)
+        res = []
+        for i, axs in enumerate(grupos.values(), 1):
+            tit = ""
+            for ax in axs:
+                tit = ax.get_title() or ax.get_title("left") or ax.get_title("right")
+                if tit:
+                    break
+            res.append((tit.strip() or f"Gráfico {i}", axs))
+        return res
+
+    def _marcar(self, titulo, marcado):
+        todos = [t for t, _ in self._grupos]
+        cur = set(todos) if self._sel is None else set(self._sel)
+        (cur.add if marcado else cur.discard)(titulo)
+        self._sel = None if (len(cur) == len(todos) or not cur) else cur
+        self._aplicar_seleccion()
+        self._rehacer_menu()
+        self.canvas.draw_idle()
+
+    def _mostrar_todos(self):
+        self._sel = None
+        self._aplicar_seleccion()
+        self._rehacer_menu()
+        self.canvas.draw_idle()
+
+    def _rehacer_menu(self):
+        m = self.menu_graf
+        m.clear()
+        a = QAction("Mostrar todos", m)
+        a.setCheckable(True)
+        a.setChecked(self._sel is None)
+        a.triggered.connect(lambda _=False: self._mostrar_todos())
+        m.addAction(a)
+        m.addSeparator()
+        for t, _ in self._grupos:
+            ac = QAction(t, m)
+            ac.setCheckable(True)
+            ac.setChecked(self._sel is None or t in self._sel)
+            ac.triggered.connect(lambda chk=False, t=t, ac=ac: self._marcar(t, ac.isChecked()))
+            m.addAction(ac)
+        self.btn_graf.setText("Gráficos ▾" if self._sel is None else f"Gráficos ({len(self._sel)}) ▾")
+
+    def seleccion_activa(self):
+        return self._sel is not None
+
+    def _aplicar_seleccion(self):
+        import math
+        fig = self.fig
+        if self._sel is None:
+            try:
+                fig.set_layout_engine("constrained")
+            except Exception:
+                pass
+            for _, axs in self._grupos:
+                for ax in axs:
+                    ax.set_visible(True)
+                    ax.set_in_layout(True)
+            return
+        vis = [(t, axs) for t, axs in self._grupos if t in self._sel]
+        for t, axs in self._grupos:
+            for ax in axs:
+                ax.set_visible(t in self._sel)
+        try:
+            fig.set_layout_engine("none")
+        except Exception:
+            pass
+        n = len(vis)
+        cols = 1 if n == 1 else 2
+        filas = math.ceil(n / cols)
+        for k, (t, axs) in enumerate(vis):
+            r, c = divmod(k, cols)
+            w, h = 1 / cols, 1 / filas
+            x0, y0 = c * w, 1 - (r + 1) * h
+            pos = [x0 + 0.075 * w, y0 + 0.17 * h, 0.89 * w - 0.01, 0.70 * h]
+            for ax in axs:
+                ax.set_position(pos)
+                ax.tick_params(axis="x", labelbottom=True) if ax is axs[0] else None
+                if ax is axs[0]:
+                    ax.tick_params(axis="y", labelleft=True)
 
     def dibujar(self):
         if self.fig is not None:
+            self._grupos = self._detectar_grupos()
+            if self._sel is not None:
+                self._sel = {t for t in self._sel if t in {g for g, _ in self._grupos}} or None
+            self._aplicar_seleccion()
+            self._rehacer_menu()
             self.canvas.draw_idle()
 
 
@@ -1136,7 +1256,7 @@ class Ventana(QMainWindow):
         pg = self.p["oper"]
         pg.limpiar()
         dias = self.dias_vis(R)
-        axs = pg.fig.subplots(2, 3)
+        axs = pg.fig.subplots(2, 2)
         if not dias:
             for a in axs.flat:
                 vacio(a)
@@ -1179,23 +1299,6 @@ class Ventana(QMainWindow):
         eje_dias(a, dias)
         Hover(pg.canvas, a, [(i, r["chanc"], f"{fd(r['fecha'])}\n{fn(r['chanc'], 0)} t")
                              for i, r in enumerate(dias) if r["chanc"]])
-        a = axs[0][2]
-        w = 0.38
-        a.bar([i - w / 2 for i in x], [r["agua_ta"] for r in dias], color=C_TA, width=w, label="TA")
-        a.bar([i + w / 2 for i in x], [r["agua_tb"] for r in dias], color=C_TB, width=w, label="TB")
-        a.set_title("Agua de mar consumida por turno (m³)")
-        a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias, grupo=w)
-        Hover(pg.canvas, a, [(i, max(r["agua_ta"], r["agua_tb"]), f"{fd(r['fecha'])}\nTA {fn(r['agua_ta'], 0)} m³\nTB {fn(r['agua_tb'], 0)} m³\ntotal {fn(r['agua_ta'] + r['agua_tb'], 0)} m³")
-                             for i, r in enumerate(dias)])
-        a = axs[1][2]
-        for t, mol_k, col in (("ta", "mol_ta", C_TA), ("tb", "mol_tb", C_TB)):
-            rat = [(r["agua_" + t] / r[mol_k]) if r[mol_k] > 0 and r["agua_" + t] > 0 else None for r in dias]
-            a.plot([i for i, v in enumerate(rat) if v], [v for v in rat if v], color=col, marker="o", ms=4, label=t.upper())
-            Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{t.upper()} {fn(v, 3)} m³/t") for i, v in enumerate(rat) if v])
-        a.set_title("Agua de mar por tonelada molida y turno (m³/t)")
-        a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias)
         filas = []
         for r in dias:
             h = r["h_ta"] + r["h_tb"]
@@ -1950,6 +2053,8 @@ class Ventana(QMainWindow):
         except Exception:
             pass
         t = getattr(pg, "tabla", None)
+        if getattr(pg, "seleccion_activa", lambda: False)():
+            t = None   # con gráficos elegidos se imprime solo la selección
         if t is not None and t.columnCount():
             html.append('<table border="1" cellspacing="0" cellpadding="3" style="font-size:8pt"><tr>' +
                         "".join(f"<th>{t.horizontalHeaderItem(j).text()}</th>" for j in range(t.columnCount())) + "</tr>")
