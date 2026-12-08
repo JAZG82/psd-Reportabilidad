@@ -981,6 +981,7 @@ def calcular(d, plan=None):
             fecha=f,
             mol_ta=ta["molido"] if ta else 0.0, mol_tb=tb["molido"] if tb else 0.0,
             h_ta=(ta or {}).get("horas") or 0.0, h_tb=(tb or {}).get("horas") or 0.0,
+            chanc_ta=(dj.get("chanc_ta") or 0.0) if dj else None, chanc_tb=(dj.get("chanc_tb") or 0.0) if dj else None,
             chanc=(dj.get("chanc_ta", 0) or 0) + (dj.get("chanc_tb", 0) or 0) if dj else None,
             wet=sum(l["wet"] for l in ls) / 1000.0,
             dry=sum(l["dry"] for l in ls if l["dry"] is not None) / 1000.0,

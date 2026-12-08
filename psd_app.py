@@ -130,6 +130,16 @@ def eje_turnos(ax, filas, cada=2):
     ax.set_xlim(-1, n)
 
 
+def a_turnos(dias):
+    """Expande las filas diarias a una fila por turno (TA y TB) para graficar con fecha + turno en el eje."""
+    out = []
+    for r in dias:
+        for t in ("ta", "tb"):
+            out.append(dict(fecha=r["fecha"], turno=t.upper(), mol=r["mol_" + t], h=r["h_" + t], agua=r["agua_" + t],
+                            chanc=r.get("chanc_" + t)))
+    return out
+
+
 def eje_dias(ax, dias, cada=2, grupo=None):
     """Eje por día. Con grupo=ancho de barra (barras TA|TB lado a lado) se rotula A y B bajo cada barra."""
     ticks = [i for i, r in enumerate(dias) if r["fecha"].day % cada == 1]
@@ -1263,42 +1273,34 @@ class Ventana(QMainWindow):
             pg.llenar([], [])
             pg.dibujar()
             return
-        x = list(range(len(dias)))
-        plan_dia = R.plan["molienda"] / R.plan["dias"]
+        tv = a_turnos(dias)
+        x = list(range(len(tv)))
+        col = [C_TA if r["turno"] == "TA" else C_TB for r in tv]
+        plan_t = R.plan["molienda"] / R.plan["dias"] / 2
         a = axs[0][0]
-        a.bar(x, [r["mol_ta"] for r in dias], color=C_TA, width=0.72, label="TA")
-        a.bar(x, [r["mol_tb"] for r in dias], bottom=[r["mol_ta"] for r in dias], color=C_TB, width=0.72,
-              edgecolor=SURFACE, linewidth=1, label="TB")
-        linea_plan(a, plan_dia, f"Plan {fn(plan_dia, 0)} t/día")
-        a.set_title("Molienda diaria (t)")
-        a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias)
-        Hover(pg.canvas, a, [(i, r["mol_ta"] + r["mol_tb"],
-                              f"{fd(r['fecha'])}\nTA {fn(r['mol_ta'], 0)} t\nTB {fn(r['mol_tb'], 0)} t")
-                             for i, r in enumerate(dias)])
+        a.bar(x, [r["mol"] for r in tv], color=col, width=0.72)
+        linea_plan(a, plan_t, f"Plan {fn(plan_t, 0)} t/turno")
+        a.set_title("Molienda por turno (t)")
+        eje_turnos(a, tv)
+        Hover(pg.canvas, a, [(i, r["mol"], f"{fd(r['fecha'])} {r['turno']}\n{fn(r['mol'], 0)} t") for i, r in enumerate(tv)])
         a = axs[0][1]
-        a.bar(x, [r["h_ta"] for r in dias], color=C_TA, width=0.72, label="TA")
-        a.bar(x, [r["h_tb"] for r in dias], bottom=[r["h_ta"] for r in dias], color=C_TB, width=0.72,
-              edgecolor=SURFACE, linewidth=1, label="TB")
-        linea_plan(a, 24, "24 h")
-        a.set_title("Horas de molino operando (h)")
-        a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias)
-        Hover(pg.canvas, a, [(i, r["h_ta"] + r["h_tb"], f"{fd(r['fecha'])}\n{fn(r['h_ta'] + r['h_tb'], 1)} h")
-                             for i, r in enumerate(dias)])
+        a.bar(x, [r["h"] for r in tv], color=col, width=0.72)
+        linea_plan(a, 12, "12 h")
+        a.set_title("Horas de molino operando por turno (h)")
+        eje_turnos(a, tv)
+        Hover(pg.canvas, a, [(i, r["h"], f"{fd(r['fecha'])} {r['turno']}\n{fn(r['h'], 1)} h") for i, r in enumerate(tv)])
         a = axs[1][0]
-        rate = [((r["mol_ta"] + r["mol_tb"]) / (r["h_ta"] + r["h_tb"])) if (r["h_ta"] + r["h_tb"]) > 0 else None
-                for r in dias]
+        rate = [(r["mol"] / r["h"]) if r["h"] > 0 else None for r in tv]
         a.plot([i for i, v in enumerate(rate) if v], [v for v in rate if v], color=BLUE, marker="o", ms=4)
-        a.set_title("Rate de molienda (t/h)")
-        eje_dias(a, dias)
-        Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{fn(v, 1)} t/h") for i, v in enumerate(rate)])
+        a.set_title("Rate de molienda por turno (t/h)")
+        eje_turnos(a, tv)
+        Hover(pg.canvas, a, [(i, v, f"{fd(tv[i]['fecha'])} {tv[i]['turno']}\n{fn(v, 1)} t/h") for i, v in enumerate(rate) if v])
         a = axs[1][1]
-        a.bar(x, [r["chanc"] or 0 for r in dias], color=BLUE, width=0.72)
-        a.set_title("Alimentación a chancado (t)")
-        eje_dias(a, dias)
-        Hover(pg.canvas, a, [(i, r["chanc"], f"{fd(r['fecha'])}\n{fn(r['chanc'], 0)} t")
-                             for i, r in enumerate(dias) if r["chanc"]])
+        ch_ = [r["chanc"] or 0 for r in tv]
+        a.bar(x, ch_, color=col, width=0.72)
+        a.set_title("Alimentación a chancado por turno (t)")
+        eje_turnos(a, tv)
+        Hover(pg.canvas, a, [(i, v, f"{fd(tv[i]['fecha'])} {tv[i]['turno']}\n{fn(v, 0)} t") for i, v in enumerate(ch_) if v])
         filas = []
         for r in dias:
             h = r["h_ta"] + r["h_tb"]
@@ -1318,62 +1320,43 @@ class Ventana(QMainWindow):
         pg = self.p["agua"]
         pg.limpiar()
         dias = self.dias_vis(R)
-        gs = pg.fig.add_gridspec(3, 2)
+        gs = pg.fig.add_gridspec(2, 2)
         axs = [[pg.fig.add_subplot(gs[0, 0]), pg.fig.add_subplot(gs[0, 1])], [pg.fig.add_subplot(gs[1, 0]), pg.fig.add_subplot(gs[1, 1])]]
-        a_tot = pg.fig.add_subplot(gs[2, :])
         if not dias or not any(r["agua_ta"] + r["agua_tb"] for r in dias):
             for a in (axs[0][0], axs[0][1], axs[1][0], axs[1][1]):
                 vacio(a, "Sin consumo de agua de mar en el Reporte Jefe de Turno" if a is axs[0][0] else "")
             pg.llenar([], [])
             pg.dibujar()
             return
-        x = list(range(len(dias)))
-        w = 0.38
+        tv = a_turnos(dias)
+        x = list(range(len(tv)))
+        col = [C_TA if r["turno"] == "TA" else C_TB for r in tv]
         a = axs[0][0]
-        a.bar([i - w / 2 for i in x], [r["agua_ta"] for r in dias], color=C_TA, width=w, label="TA")
-        a.bar([i + w / 2 for i in x], [r["agua_tb"] for r in dias], color=C_TB, width=w, label="TB")
+        a.bar(x, [r["agua"] for r in tv], color=col, width=0.72)
         a.set_title("Consumo de agua de mar por turno (m³)")
-        a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias, grupo=w)
-        Hover(pg.canvas, a, [(i, max(r["agua_ta"], r["agua_tb"]),
-                              f"{fd(r['fecha'])}\nTA {fn(r['agua_ta'], 0)} m³\nTB {fn(r['agua_tb'], 0)} m³") for i, r in enumerate(dias)])
+        eje_turnos(a, tv)
+        Hover(pg.canvas, a, [(i, r["agua"], f"{fd(r['fecha'])} {r['turno']}\n{fn(r['agua'], 0)} m³") for i, r in enumerate(tv)])
         a = axs[0][1]
-        for t, mk, col in (("ta", "mol_ta", C_TA), ("tb", "mol_tb", C_TB)):
-            rat = [(r["agua_" + t] / r[mk]) if r[mk] > 0 and r["agua_" + t] > 0 else None for r in dias]
-            a.plot([i for i, v in enumerate(rat) if v], [v for v in rat if v], color=col, marker="o", ms=4, label=t.upper())
-            Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{t.upper()} {fn(v, 3)} m³/t") for i, v in enumerate(rat) if v])
-        a.set_title("m³ de agua por tonelada molida (m³/t)")
-        a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias)
+        rat = [(r["agua"] / r["mol"]) if r["mol"] > 0 and r["agua"] > 0 else None for r in tv]
+        a.plot([i for i, v in enumerate(rat) if v], [v for v in rat if v], color=BLUE, marker="o", ms=4)
+        a.set_title("m³ de agua por tonelada molida por turno (m³/t)")
+        eje_turnos(a, tv)
+        Hover(pg.canvas, a, [(i, v, f"{fd(tv[i]['fecha'])} {tv[i]['turno']}\n{fn(v, 3)} m³/t") for i, v in enumerate(rat) if v])
         a = axs[1][0]
-        for t, col in (("ta", C_TA), ("tb", C_TB)):
-            ac, s = [], 0.0
-            for r in dias:
-                s += r["agua_" + t]
-                ac.append(s)
-            a.plot(x, ac, color=col, marker="o", ms=3.5, label=t.upper())
+        ac, s_ = [], 0.0
+        for r in tv:
+            s_ += r["agua"]
+            ac.append(s_)
+        a.plot(x, ac, color=AQUA, marker="o", ms=3)
         a.set_title("Consumo acumulado del mes (m³)")
-        a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias)
+        eje_turnos(a, tv)
+        Hover(pg.canvas, a, [(i, v, f"{fd(tv[i]['fecha'])} {tv[i]['turno']}\nacumulado {fn(v, 0)} m³") for i, v in enumerate(ac)])
         a = axs[1][1]
-        for t, hk, col in (("ta", "h_ta", C_TA), ("tb", "h_tb", C_TB)):
-            rh = [(r["agua_" + t] / r[hk]) if r[hk] > 0 and r["agua_" + t] > 0 else None for r in dias]
-            a.plot([i for i, v in enumerate(rh) if v], [v for v in rh if v], color=col, marker="o", ms=4, label=t.upper())
-            Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{t.upper()} {fn(v, 1)} m³/h de molino") for i, v in enumerate(rh) if v])
-        a.set_title("m³ de agua por hora de molino operando (m³/h)")
-        a.legend(loc="upper left", ncols=2)
-        eje_dias(a, dias)
-        a = a_tot
-        tot = [r["agua_ta"] + r["agua_tb"] for r in dias]
-        a.bar(x, tot, color=AQUA, width=0.7)
-        con = [v for v in tot if v > 0]
-        if con:
-            prom = sum(con) / len(con)
-            a.axhline(prom, color=PLAN, linestyle="--", linewidth=1.2, label=f"Promedio diario {fn(prom, 0)} m³")
-            a.legend(loc="upper left")
-        a.set_title("Consumo diario total de agua de mar (m³/día)")
-        eje_dias(a, dias)
-        Hover(pg.canvas, a, [(i, v, f"{fd(dias[i]['fecha'])}\n{fn(v, 0)} m³ en el día") for i, v in enumerate(tot) if v > 0])
+        rh = [(r["agua"] / r["h"]) if r["h"] > 0 and r["agua"] > 0 else None for r in tv]
+        a.plot([i for i, v in enumerate(rh) if v], [v for v in rh if v], color=BLUE, marker="o", ms=4)
+        a.set_title("m³ de agua por hora de molino operando por turno (m³/h)")
+        eje_turnos(a, tv)
+        Hover(pg.canvas, a, [(i, v, f"{fd(tv[i]['fecha'])} {tv[i]['turno']}\n{fn(v, 1)} m³/h") for i, v in enumerate(rh) if v])
         filas, ca, cb = [], 0.0, 0.0
         for r in dias:
             ca += r["agua_ta"]
@@ -1723,9 +1706,7 @@ class Ventana(QMainWindow):
                 Hover(pg.canvas, a, [(i, v, f"{fd(lista[i]['fecha'])} {lista[i]['turno']}\n{fn(v, 1)}") for i, v in pts])
                 if objetivo:
                     linea_plan(a, objetivo, txt)
-                ticks = [i for i, p in enumerate(lista) if p["turno"] == "TA" and p["fecha"].day % 3 == 1]
-                a.set_xticks(ticks)
-                a.set_xticklabels([lista[i]["fecha"].strftime("%d-%m") for i in ticks])
+                eje_turnos(a, lista, 3)
             else:
                 vacio(a)
             a.set_title(titulo)
