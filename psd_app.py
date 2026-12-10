@@ -564,7 +564,7 @@ class Ventana(QMainWindow):
                 ("recep", "Recepción", {"alto_fig": 6.2}), ("lotes", "Lotes", {"alto_fig": 3.6, "reparto": (2, 3), "estirar_ultima": True}),
                 ("acopio", "Acopio", {"alto_fig": 6.2}),
                 ("leyes", "Leyes", {"alto_fig": 6.2}), ("rec", "Recuperación", {}),
-                ("filt", "Filtrado", {}), ("p80", "P80", {"alto_fig": 6.2}),
+                ("filt", "Filtrado", {"alto_fig": 8.4}), ("p80", "P80", {"alto_fig": 6.2}),
                 ("reac", "Reactivos", {"alto_fig": 8.0}), ("conc", "Conciliación", {"con_fig": False, "estirar_ultima": True}),
                 ("comp", "Comparación de meses", {"alto_fig": 6.4, "reparto": (3, 2)})):
             pg = Pagina(**kw)
@@ -1632,10 +1632,11 @@ class Ventana(QMainWindow):
         pg = self.p["filt"]
         pg.limpiar()
         dias = [r for r in self.dias_vis(R)]
-        a1, a2 = pg.fig.subplots(2, 1)
+        a1, a2, a3 = pg.fig.subplots(3, 1)
         if not R.lotes:
             vacio(a1)
             vacio(a2)
+            vacio(a3)
             pg.llenar([], [])
             pg.dibujar()
             return
@@ -1644,15 +1645,17 @@ class Ventana(QMainWindow):
         agg = {}
         for l in R.lotes:
             k = (l["fecha"], l["turno"])
-            z = agg.setdefault(k, dict(wet=0.0, dry=0.0, cu=0.0, n=0))
+            z = agg.setdefault(k, dict(wet=0.0, dry=0.0, cu=0.0, n=0, pt=0.0, st=0.0))
             z["n"] += 1
             z["wet"] += (l["wet"] or 0) / 1000.0
             if l["dry"] is not None:
                 z["dry"] += l["dry"] / 1000.0
                 if l["cut"]:
                     z["cu"] += l["dry"] * l["cut"] / 100000.0
+                    z["pt"] += l["dry"]                       # peso seco con CuT, para la ley ponderada del turno
+                    z["st"] += l["dry"] * l["cut"]
         x = list(range(len(tv)))
-        v = [agg.get((r["fecha"], r["turno"]), dict(wet=0.0, dry=0.0, cu=0.0, n=0)) for r in tv]
+        v = [agg.get((r["fecha"], r["turno"]), dict(wet=0.0, dry=0.0, cu=0.0, n=0, pt=0.0, st=0.0)) for r in tv]
         col = [C_TA if r["turno"] == "TA" else C_TB for r in tv]
         claro = [BLUE_LIGHT if r["turno"] == "TA" else ORANGE_LIGHT for r in tv]
         sec = [z["dry"] for z in v]
@@ -1673,6 +1676,19 @@ class Ventana(QMainWindow):
         eje_turnos(a2, tv)
         Hover(pg.canvas, a2, [(i, z["cu"], f"{fd(r['fecha'])} {r['turno']}\n{fn(z['cu'], 2)} t Cu")
                               for i, (r, z) in enumerate(zip(tv, v)) if z["n"]])
+        # ley CuT del concentrado filtrado por turno, ponderada por tonelaje seco de los lotes con ley
+        lt = [z["st"] / z["pt"] if z["pt"] else NAN for z in v]
+        if any(y == y for y in lt):
+            a3.plot(x, lt, color=C_CONC, marker="o", ms=4.5, mec=SURFACE, mew=1, lw=1.4)
+            linea_plan(a3, R.plan["ley_conc"], f"Plan {fn(R.plan['ley_conc'], 1)} %")
+            vals = [y for y in lt if y == y]
+            a3.set_ylim(max(0, min(min(vals), R.plan["ley_conc"]) - 3), max(max(vals), R.plan["ley_conc"]) + 3)
+            Hover(pg.canvas, a3, [(i, y, f"{fd(r['fecha'])} {r['turno']}\nCuT {fn(y, 2)} %\n{fn(z['pt'] / 1000, 2)} t secas con ley")
+                                  for i, (r, z, y) in enumerate(zip(tv, v, lt)) if y == y])
+        else:
+            vacio(a3)
+        a3.set_title("Ley CuT del concentrado filtrado por turno (%, ponderada por t secas)")
+        eje_turnos(a3, tv)
         usados = {(r["fecha"], r["turno"]) for r in tv}
         fuera = [l for l in R.lotes if (l["fecha"], l["turno"]) not in usados]
         if fuera:
