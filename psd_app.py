@@ -114,17 +114,19 @@ def _letras_turno(ax, pos, letras, tam=6.5):
     ax.tick_params(axis="x", which="major", length=0, pad=9)
 
 
-def eje_turnos(ax, filas, cada=2):
+def eje_turnos(ax, filas, cada=1):
     """Eje por turno: letra del turno bajo cada punto y la fecha centrada en el par TA/TB del día."""
     n = len(filas)
     ticks, labels = [], []
     for i, r in enumerate(filas):
-        if r["turno"] == "TA" and r["fecha"].day % cada == 1:
+        if r["turno"] == "TA" and (cada <= 1 or r["fecha"].day % cada == 1):
             par = i + 1 < n and filas[i + 1]["turno"] == "TB" and filas[i + 1]["fecha"] == r["fecha"]
             ticks.append(i + (0.5 if par else 0))
             labels.append(r["fecha"].strftime("%d-%m"))
     ax.set_xticks(ticks)
     ax.set_xticklabels(labels)
+    if len(labels) > 16:   # todas las fechas: si no caben en horizontal, se giran
+        ax.tick_params(axis="x", which="major", labelrotation=90, labelsize=7)
     if n <= 72:
         _letras_turno(ax, list(range(n)), [r["turno"][-1] for r in filas])
     ax.set_xlim(-1, n)
@@ -140,11 +142,13 @@ def a_turnos(dias):
     return out
 
 
-def eje_dias(ax, dias, cada=2, grupo=None):
+def eje_dias(ax, dias, cada=1, grupo=None):
     """Eje por día. Con grupo=ancho de barra (barras TA|TB lado a lado) se rotula A y B bajo cada barra."""
-    ticks = [i for i, r in enumerate(dias) if r["fecha"].day % cada == 1]
+    ticks = [i for i, r in enumerate(dias) if cada <= 1 or r["fecha"].day % cada == 1]
     ax.set_xticks(ticks)
     ax.set_xticklabels([dias[i]["fecha"].strftime("%d-%m") for i in ticks])
+    if len(ticks) > 16:
+        ax.tick_params(axis="x", which="major", labelrotation=90, labelsize=7)
     ax.set_xlim(-0.8, len(dias) - 0.2)
     if grupo and len(dias) <= 36:
         pos, let = [], []
