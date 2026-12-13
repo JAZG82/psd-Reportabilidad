@@ -8,6 +8,7 @@ import io
 import json
 
 import matplotlib
+import matplotlib.backends.backend_svg
 from PySide6.QtCore import Qt
 
 FORMATO = 1

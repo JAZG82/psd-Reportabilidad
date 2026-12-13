@@ -25,7 +25,7 @@ jobs:
       - name: Número de versión
         shell: python
         run: open('psd_version.py', 'w').write('VERSION = "v${{ github.run_number }}"\n')
-      - run: python -m PyInstaller --windowed --noconfirm --collect-all pptx --name PSD_Reportabilidad psd_app.py
+      - run: python -m PyInstaller --windowed --noconfirm --collect-all pptx --hidden-import matplotlib.backends.backend_svg --name PSD_Reportabilidad psd_app.py
       - name: Comprimir (Mac)
         if: runner.os == 'macOS'
         run: cd dist && zip -qry ../${{ matrix.nombre }}.zip PSD_Reportabilidad.app
