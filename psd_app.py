@@ -503,6 +503,8 @@ class Ventana(QMainWindow):
                "Defina una vez la carpeta (p. ej. sincronizada con SharePoint) donde está cada tipo de planilla")
         mn = m.addMenu("Exportar")
         accion(mn, "Excel…", self.exportar)
+        accion(mn, "Datos para el visor (iPad / iPhone)…", self.exportar_visor,
+               "Genera el archivo que abre el visor web en iPad (completo) e iPhone (resumen)")
         self.btn_ppt = accion(mn, "Exportar presentación (PPTX)…", self.exportar_ppt,
                               "Genera la presentación mensual de KPI de planta del mes seleccionado")
         mn = m.addMenu("Metalurgia")
@@ -1752,6 +1754,19 @@ class Ventana(QMainWindow):
         pg.llenar(["Lote", "Fecha", "Turno", "Húmedo (t)", "Humedad %", "Seco (t)", "CuT %", "CuS %", "Ag g/t"],
                   filas, colores)
         pg.dibujar()
+
+    def exportar_visor(self):
+        import psd_visor
+        mes = self.cb_mes.currentText().replace(" ", "_") if hasattr(self, "cb_mes") else "mes"
+        ruta, _ = QFileDialog.getSaveFileName(self, "Datos para el visor", f"psd_visor_{mes}.json", "Datos del visor (*.json)")
+        if not ruta:
+            return
+        try:
+            n, b = psd_visor.exportar(self, ruta)
+        except Exception as e:                         # noqa: BLE001 - se informa al usuario, no se cierra el programa
+            QMessageBox.warning(self, "Visor", f"No se pudo generar el archivo.\n{e}")
+            return
+        QMessageBox.information(self, "Visor", f"Listo: {n} pestañas, {b / 1e6:.1f} MB.\nÁbrelo desde el visor en el iPad o iPhone.")
 
     # -- Detenciones de molienda y flotación -----------------------------------
     def _refrescar_det(self):

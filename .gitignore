@@ -1,1 +1,4 @@
 __pycache__/
+
+# datos exportados para el visor (confidenciales)
+psd_visor_*.json
