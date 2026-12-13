@@ -245,7 +245,7 @@ def generar(R, ruta, etiqueta_mes=None):
         ("Recuperación (%)", _fn(pl["rec"], 2), _fn(pl["rec"], 2), _fn(K.get("rec_bm"), 2), av(K.get("rec_bm"), pl["rec"])),
         ("Cobre fino (t)", _fn(K["cu_plan"], 0), _fn(pf(K["cu_plan"]), 0), _fn(cu_fino, 0), av(cu_fino, pf(K["cu_plan"]))),
         ("Concentrado filtrado DMT (t)", _fn(K["dmt_plan"], 0), _fn(pf(K["dmt_plan"]), 0), _fn(dmt, 0), av(dmt, pf(K["dmt_plan"]))),
-        ("Ley de concentrado (%)", _fn(pl["ley_conc"], 2), _fn(pl["ley_conc"], 2), _fn(K.get("conc"), 2), av(K.get("conc"), pl["ley_conc"])),
+        ("Ley de concentrado filtrado (%)", _fn(pl["ley_conc"], 2), _fn(pl["ley_conc"], 2), _fn(K.get("conc"), 2), av(K.get("conc"), pl["ley_conc"])),
     ]
     _tabla(sl, 1463040, 1300000, 9235440, [3, 1.5, 1.7, 1.5, 1.4],
            ["Indicador", "Plan del mes", f"Plan a la fecha ({K['dias_transc']}/{pl['dias']} d)", "Real", "% de avance"], filas,

@@ -234,16 +234,30 @@ class Pagina(QWidget):
         self.split.setStretchFactor(0, reparto[0])
         self.split.setStretchFactor(1, reparto[1])
 
+    def agregar_tabla(self):
+        """Segunda tabla bajo la primera (p. ej. resumen del Pareto y listado de eventos)."""
+        t = QTableWidget()
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.setAlternatingRowColors(True)
+        t.verticalHeader().setVisible(False)
+        self.split.addWidget(t)
+        self.tabla2 = t
+        return t
+
     def ajustar(self):
         if self.fig is None or self._ajustada or self.height() < 200:
             return
-        a, b = self.reparto
         h = self.height()
-        self.split.setSizes([h * a // (a + b), h * b // (a + b)])
+        if len(self.reparto) == 3:
+            a, b, c = self.reparto
+            self.split.setSizes([h * a // (a + b + c), h * b // (a + b + c), h * c // (a + b + c)])
+        else:
+            a, b = self.reparto
+            self.split.setSizes([h * a // (a + b), h * b // (a + b)])
         self._ajustada = True
 
-    def llenar(self, cabeceras, filas, colores=None, ancho_col=None):
-        t = self.tabla
+    def llenar(self, cabeceras, filas, colores=None, ancho_col=None, tabla=None, estirar=None):
+        t = tabla if tabla is not None else self.tabla
         t.setSortingEnabled(False)
         t.clear()
         t.setColumnCount(len(cabeceras))
@@ -260,7 +274,7 @@ class Pagina(QWidget):
                 t.setItem(i, j, it)
         t.resizeColumnsToContents()
         t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        t.horizontalHeader().setStretchLastSection(self.estirar_ultima)
+        t.horizontalHeader().setStretchLastSection(self.estirar_ultima if estirar is None else estirar)
 
     def limpiar(self):
         if self.fig is not None:
@@ -457,57 +471,51 @@ class Ventana(QMainWindow):
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
 
-        # barra superior: archivos
+        # barra superior: menú Opciones + «Actualizar desde origen» siempre visible
         top = QHBoxLayout()
-        b = QPushButton("Abrir archivos…")
-        b.clicked.connect(self.abrir)
-        top.addWidget(b)
-        b = QPushButton("Abrir carpeta…")
-        b.clicked.connect(self.abrir_carpeta)
-        top.addWidget(b)
-        b = QPushButton("Carpetas de origen…")
-        b.setToolTip("Defina una vez la carpeta (p. ej. sincronizada con SharePoint) donde está cada tipo de planilla")
-        b.clicked.connect(self.configurar_origenes)
-        top.addWidget(b)
+        self.btn_opc = QToolButton()
+        self.btn_opc.setText("Opciones ▾")
+        self.btn_opc.setPopupMode(QToolButton.InstantPopup)
+        self.btn_opc.setToolTip("Abrir, exportar, datos compartidos, limpiar, imprimir y versión")
+        m = QMenu(self.btn_opc)
+        self.btn_opc.setMenu(m)
+
+        def accion(menu, texto, fn_, tip=None):
+            ac = menu.addAction(texto)
+            ac.triggered.connect(lambda _=False: fn_())
+            if tip:
+                ac.setToolTip(tip)
+                ac.setStatusTip(tip)
+            return ac
+
+        mn = m.addMenu("Abrir")
+        accion(mn, "Abrir archivos…", self.abrir)
+        accion(mn, "Abrir carpeta…", self.abrir_carpeta)
+        accion(mn, "Carpetas de origen…", self.configurar_origenes,
+               "Defina una vez la carpeta (p. ej. sincronizada con SharePoint) donde está cada tipo de planilla")
+        mn = m.addMenu("Exportar")
+        accion(mn, "Excel…", self.exportar)
+        self.btn_ppt = accion(mn, "Exportar presentación (PPTX)…", self.exportar_ppt,
+                              "Genera la presentación mensual de KPI de planta del mes seleccionado")
+        mn = m.addMenu("Metalurgia")
+        self.btn_pend = accion(mn, "Pendientes para metalurgistas…", self.pendientes)
+        mn = m.addMenu("Datos compartidos")
+        accion(mn, "Carpeta compartida…", self.elegir_carpeta_compartida,
+               "Carpeta de SharePoint/OneDrive donde se guardan los últimos datos y el seguimiento")
+        accion(mn, "Cargar datos compartidos", lambda: self.cargar_compartidos(True))
+        accion(mn, "Generar bases mensuales", self.generar_bases,
+               "Reparte lo cargado por mes y crea/actualiza una base por mes en la carpeta compartida")
+        accion(mn, "Guardar reportes en carpeta compartida", self.guardar_reportes_compartida,
+               "Deja el Excel y la presentación PPTX del mes seleccionado en la carpeta compartida (Reportes/AAAA-MM)")
+        m.addSeparator()
+        accion(m, "Limpiar", self.limpiar)
+        accion(m, "Imprimir / PDF…", self.imprimir, "Imprime la pestaña actual (gráficos y tabla) o la guarda como PDF")
+        m.addSeparator()
+        accion(m, f"Versión {VERSION}", self.acerca_de, "Acerca de este programa")
+        top.addWidget(self.btn_opc)
         b = QPushButton("Actualizar desde origen")
         b.setToolTip("Carga las planillas nuevas o modificadas de las carpetas de origen")
         b.clicked.connect(lambda: self.actualizar_origen(True))
-        top.addWidget(b)
-        b = QPushButton("Limpiar")
-        b.clicked.connect(self.limpiar)
-        top.addWidget(b)
-        b = QPushButton("Exportar a Excel…")
-        b.clicked.connect(self.exportar)
-        top.addWidget(b)
-        self.btn_ppt = QPushButton("Exportar presentación (PPTX)…")
-        self.btn_ppt.setToolTip("Genera la presentación mensual de KPI de planta del mes seleccionado")
-        self.btn_ppt.clicked.connect(self.exportar_ppt)
-        top.addWidget(self.btn_ppt)
-        self.btn_pend = QPushButton("Pendientes para metalurgistas…")
-        self.btn_pend.clicked.connect(self.pendientes)
-        top.addWidget(self.btn_pend)
-        b = QPushButton("Carpeta compartida…")
-        b.setToolTip("Carpeta de SharePoint/OneDrive donde se guardan los últimos datos y el seguimiento")
-        b.clicked.connect(self.elegir_carpeta_compartida)
-        top.addWidget(b)
-        b = QPushButton("Cargar datos compartidos")
-        b.clicked.connect(lambda: self.cargar_compartidos(True))
-        top.addWidget(b)
-        b = QPushButton("Generar bases mensuales")
-        b.setToolTip("Reparte lo cargado por mes y crea/actualiza una base por mes en la carpeta compartida")
-        b.clicked.connect(self.generar_bases)
-        top.addWidget(b)
-        b = QPushButton("Guardar reportes en carpeta compartida")
-        b.setToolTip("Deja el Excel y la presentación PPTX del mes seleccionado en la carpeta compartida (Reportes/AAAA-MM)")
-        b.clicked.connect(self.guardar_reportes_compartida)
-        top.addWidget(b)
-        b = QPushButton("Imprimir / PDF…")
-        b.setToolTip("Imprime la pestaña actual (gráficos y tabla) o la guarda como PDF")
-        b.clicked.connect(self.imprimir)
-        top.addWidget(b)
-        b = QPushButton(f"Versión {VERSION}")
-        b.setToolTip("Acerca de este programa")
-        b.clicked.connect(self.acerca_de)
         top.addWidget(b)
         top.addSpacing(14)
         self.lbl_fuentes = QLabel()
@@ -569,7 +577,10 @@ class Ventana(QMainWindow):
                 ("acopio", "Acopio", {"alto_fig": 6.2}),
                 ("leyes", "Leyes", {"alto_fig": 6.2}), ("rec", "Recuperación", {}),
                 ("filt", "Filtrado", {"alto_fig": 8.4}), ("p80", "P80", {"alto_fig": 6.2}),
-                ("reac", "Reactivos", {"alto_fig": 8.0}), ("conc", "Conciliación", {"con_fig": False, "estirar_ultima": True}),
+                ("reac", "Reactivos", {"alto_fig": 8.0}),
+                ("det", "Detenciones", {"con_fig": False, "estirar_ultima": True}),
+                ("par", "Pareto detenciones", {"alto_fig": 5.0, "reparto": (4, 2, 3), "estirar_ultima": True}),
+                ("conc", "Conciliación", {"con_fig": False, "estirar_ultima": True}),
                 ("comp", "Comparación de meses", {"alto_fig": 6.4, "reparto": (3, 2)})):
             pg = Pagina(**kw)
             self.p[clave] = pg
@@ -583,6 +594,30 @@ class Ventana(QMainWindow):
         fila.addWidget(self.cb_rec)
         fila.addStretch(1)
         self.p["recep"].layout().insertLayout(0, fila)
+        # filtros de las pestañas de detenciones: área y duración mínima
+        self.p["par"].agregar_tabla()
+        self.f_det = {}
+        for clave, minimo in (("det", 0.0), ("par", 1.0)):
+            cb = QComboBox()
+            cb.addItems(["Molienda y flotación", "Molienda", "Flotación"])
+            sp = QDoubleSpinBox()
+            sp.setRange(0.0, 24.0)
+            sp.setDecimals(2)
+            sp.setSingleStep(0.25)
+            sp.setValue(minimo)
+            sp.setSuffix(" h")
+            self.f_det[clave] = (cb, sp)
+            cb.currentIndexChanged.connect(lambda _: self._refrescar_det())
+            sp.valueChanged.connect(lambda _: self._refrescar_det())
+            fl = QHBoxLayout()
+            fl.setContentsMargins(6, 4, 6, 0)
+            fl.addWidget(QLabel("<b>Área</b>"))
+            fl.addWidget(cb)
+            fl.addSpacing(12)
+            fl.addWidget(QLabel("<b>Duración mínima por evento</b>"))
+            fl.addWidget(sp)
+            fl.addStretch(1)
+            self.p[clave].layout().insertLayout(0, fl)
         self.tabs.currentChanged.connect(lambda _: self._ajustar_actual())
         self.tabs.currentChanged.connect(lambda _: self._comp_si_visible())
         self._comp_sucio = True
@@ -1055,7 +1090,7 @@ class Ventana(QMainWindow):
         self.R = core.calcular(d, self.plan())
         R = self.R
         for fn_ in (self.pg_resumen, self.pg_oper, self.pg_agua, self.pg_recep, self.pg_lotes, self.pg_acopio, self.pg_leyes, self.pg_rec,
-                    self.pg_filt, self.pg_p80, self.pg_reac, self.pg_conc):
+                    self.pg_filt, self.pg_p80, self.pg_reac, self.pg_det, self.pg_par, self.pg_conc):
             fn_(R)
         self._comp_sucio = True
         self._comp_si_visible()
@@ -1100,7 +1135,7 @@ class Ventana(QMainWindow):
             d.mes_sel = sel
             d.consolidar()
         pg.llenar(["Mes", "Días con registro", "Molienda (t)", "Plan molienda", "Avance", "Ley cab. CuT %", "Plan ley cab.",
-                   "Conc. seco (DMT)", "Plan DMT", "Avance", "Ley conc. %", "Plan ley conc.",
+                   "Conc. seco (DMT)", "Plan DMT", "Avance", "Ley conc. filtrado %", "Plan ley conc.",
                    "Cu fino filtrado (t)", "Plan Cu fino", "Avance", "Rec. balance %", "Rec. leyes %", "Plan rec. %", "Rec. Cu insoluble (balance) %", "Plan rec. Cu insoluble %"], filas)
         if not datos:
             vacio(pg.fig.add_subplot(111), "Cargue datos de uno o más meses para compararlos")
@@ -1216,7 +1251,7 @@ class Ventana(QMainWindow):
             ("Concentrado filtrado seco (DMT)", fn(K["dry"], 1), fn(K["dmt_plan"], 1), fn(av(K["dry"], K["dmt_plan"]), 1, " %"),
              "plan = Cu fino plan / ley de concentrado"),
             ("Concentrado filtrado húmedo (t)", fn(K["wet"], 1), "", "", f"humedad ponderada {fn(K['hum'], 2, ' %')}"),
-            ("Ley concentrado CuT (%)", fn(K["conc"], 2), fn(pl["ley_conc"], 1), fn(av(K["conc"], pl["ley_conc"]), 0, " %"),
+            ("Ley concentrado filtrado CuT (%)", fn(K["conc"], 2), fn(pl["ley_conc"], 1), fn(av(K["conc"], pl["ley_conc"]), 0, " %"),
              f"{K['lotes_bajo_obj']} de {K['lotes_con_ley']} lotes bajo el objetivo"),
             ("Cu fino filtrado (t)", fn(K["cu_filt"], 1), fn(K["cu_plan"], 1), fn(av(K["cu_filt"], K["cu_plan"]), 1, " %"),
              f"solo lotes con ley; {fn(K['dry_sin_ley'], 1)} t secas sin ley"),
@@ -1228,7 +1263,7 @@ class Ventana(QMainWindow):
              f"dos productos, ponderada por molido, {K['n_rec']} turnos"),
             ("Ley cabeza Cu insoluble (%)", fn(K["cab_in"], 3), "", "",
              f"CuT − CuS, ponderada por molido; {K['n_cab_in']} turnos con CuS"),
-            ("Ley concentrado Cu insoluble (%)", fn(K["conc_in"], 2), "", "",
+            ("Ley concentrado filtrado Cu insoluble (%)", fn(K["conc_in"], 2), "", "",
              f"CuT − CuS; {K['lotes_in']} de {K['lotes_in_de']} lotes con CuS"),
             ("Cu insoluble alimentado (t)", fn(K["cu_in_alim"], 1), "", "", "solo turnos con CuT y CuS en cabeza"),
             ("Cu insoluble filtrado (t)", fn(K["cu_in_filt"], 1), "", "", "solo lotes con CuT y CuS"),
@@ -1555,7 +1590,7 @@ class Ventana(QMainWindow):
             pg.dibujar()
             return
         cfg = (("cab", "Ley de cabeza CuT (%)", C_CAB, R.plan["ley"], f"Plan {fn(R.plan['ley'], 2)} %", 2),
-               ("conc", "Ley de concentrado final CuT (%)", C_CONC, R.plan["ley_conc"], f"Plan {fn(R.plan['ley_conc'], 1)} %", 1),
+               ("conc", "Ley de concentrado de flotación (Cleaner) CuT (%)", C_CONC, R.plan["ley_conc"], f"Plan {fn(R.plan['ley_conc'], 1)} %", 1),
                ("rel", "Ley de relave CuT (%)", C_REL, None, "", 2))
         for a, (k, titulo, col, plan_, txt, dec) in zip(axs, cfg):
             ok = (lambda r: not (r["cab"] and r["rel"] is not None and r["rel"] >= r["cab"])) if k == "rel" else None
@@ -1575,7 +1610,7 @@ class Ventana(QMainWindow):
         filas = [(fd(r["fecha"]), r["turno"], fn(r["molido"], 0), fn(r["cab"], 2), fn(r["cab_cus"], 2),
                   fn(r["conc"], 2), fn(r["rel"], 2)) for r in tt]
         colores = ["#fde8d8" if (r["cab"] and r["rel"] is not None and r["rel"] >= r["cab"]) else None for r in tt]
-        pg.llenar(["Fecha", "Turno", "Molido (t)", "Cabeza CuT %", "Cabeza CuS %", "Conc. final CuT %", "Relave CuT %"],
+        pg.llenar(["Fecha", "Turno", "Molido (t)", "Cabeza CuT %", "Cabeza CuS %", "Conc. flotación CuT %", "Relave CuT %"],
                   filas, colores)
         pg.dibujar()
 
@@ -1627,8 +1662,8 @@ class Ventana(QMainWindow):
             filas.append((fd(r["fecha"]), r["turno"], fn(r["molido"], 0), fn(r["cab"], 2), fn(r["conc"], 2),
                           fn(r["rel"], 2), fn(rr, 1) if rr else nota,
                           fn(r["cab_in"], 2), fn(r["conc_in"], 2), fn(r["rel_in"], 2), fn(r["rec_in"], 1)))
-        pg.llenar(["Fecha", "Turno", "Molido (t)", "Cabeza %", "Conc. final %", "Relave %", "Rec. leyes %",
-                   "Cabeza CuIn %", "Conc. CuIn %", "Relave CuIn %", "Rec. CuIn leyes %"], filas)
+        pg.llenar(["Fecha", "Turno", "Molido (t)", "Cabeza %", "Conc. flotación %", "Relave %", "Rec. leyes %",
+                   "Cabeza CuIn %", "Conc. flotación CuIn %", "Relave CuIn %", "Rec. CuIn leyes %"], filas)
         pg.dibujar()
 
     # -- Filtrado ---------------------------------------------------------------
@@ -1710,6 +1745,86 @@ class Ventana(QMainWindow):
                   filas, colores)
         pg.dibujar()
 
+    # -- Detenciones de molienda y flotación -----------------------------------
+    def _refrescar_det(self):
+        if getattr(self, "R", None):
+            self.pg_det(self.R)
+            self.pg_par(self.R)
+
+    def _eventos_det(self, R, clave):
+        """Eventos del mes filtrados por el área y la duración mínima de la pestaña `clave`."""
+        cb, sp = self.f_det[clave]
+        area = ("Molienda", "Flotación") if cb.currentIndex() == 0 else (cb.currentText(),)
+        mini = sp.value() - 1e-9
+        return [e for e in getattr(R, "eventos", []) if e["area"] in area and e["horas"] >= mini]
+
+    def pg_det(self, R):
+        pg = self.p["det"]
+        ev = self._eventos_det(R, "det")
+        filas, colores = [], []
+        for e in ev:
+            filas.append((e["area"], fd(e["fecha"]), e["turno"], e["ini"], e["fin"], fn(e["horas"], 2), e["causa"], e["detalle"]))
+            colores.append("#fff3cf" if e["horas"] >= 8 else None)
+        if ev:
+            filas.append(("TOTAL", "", "", "", "", fn(sum(e["horas"] for e in ev), 2), "", f"{len(ev)} evento(s)"))
+            colores.append(None)
+        pg.llenar(["Área", "Fecha", "Turno", "Inicio", "Fin", "Duración (h)", "Causa", "Detalle"], filas, colores)
+
+    def pg_par(self, R):
+        pg = self.p["par"]
+        pg.limpiar()
+        ev = self._eventos_det(R, "par")
+        ax = pg.fig.subplots(1, 1)
+        causas = {}
+        for e in ev:
+            z = causas.setdefault(e["causa"], dict(Molienda=0.0, Flotación=0.0, n=0))
+            z[e["area"]] += e["horas"]
+            z["n"] += 1
+        orden = sorted(causas, key=lambda c: -(causas[c]["Molienda"] + causas[c]["Flotación"]))
+        tot = sum(causas[c]["Molienda"] + causas[c]["Flotación"] for c in orden)
+        if not orden:
+            vacio(ax, "Sin detenciones con este filtro")
+            pg.llenar([], [])
+            pg.llenar([], [], tabla=pg.tabla2)
+            pg.dibujar()
+            return
+        x = list(range(len(orden)))
+        hm = [causas[c]["Molienda"] for c in orden]
+        hf = [causas[c]["Flotación"] for c in orden]
+        ax.bar(x, hm, color=C_TA, width=0.6, label="Molienda")
+        ax.bar(x, hf, bottom=hm, color=AQUA, width=0.6, label="Flotación", edgecolor=SURFACE, linewidth=0.6)
+        acum, a_ = [], 0.0
+        for m_, f_ in zip(hm, hf):
+            a_ += m_ + f_
+            acum.append(a_ / tot * 100)
+        for i, (m_, f_) in enumerate(zip(hm, hf)):
+            ax.text(i, m_ + f_, fn(m_ + f_, 1), ha="center", va="bottom", fontsize=8, color=INK)
+        ax.set_xticks(x)
+        ax.set_xticklabels(orden)
+        ax.set_ylabel("Horas")
+        ax.set_ylim(0, max(m_ + f_ for m_, f_ in zip(hm, hf)) * 1.18)
+        ax.legend(loc="upper right")
+        a2 = ax.twinx()
+        a2.plot(x, acum, color=ORANGE, marker="o", ms=4.5, mec=SURFACE, mew=1)
+        a2.set_ylim(0, 105)
+        a2.set_ylabel("% acumulado")
+        ax.set_title(f"Pareto de detenciones por causa (h): {fn(tot, 1)} h en {sum(causas[c]['n'] for c in orden)} evento(s)")
+        Hover(pg.canvas, ax, [(i, hm[i] + hf[i], f"{c}\n{fn(hm[i] + hf[i], 2)} h · {causas[c]['n']} evento(s)\n"
+                                                f"Molienda {fn(hm[i], 2)} h · Flotación {fn(hf[i], 2)} h\nacumulado {fn(acum[i], 1)} %")
+                              for i, c in enumerate(orden)])
+        filas, a_ = [], 0.0
+        for c in orden:
+            z = causas[c]
+            h_ = z["Molienda"] + z["Flotación"]
+            a_ += h_
+            filas.append((c, fn(h_, 2), fn(z["Molienda"], 2), fn(z["Flotación"], 2), str(z["n"]),
+                          fn(h_ / tot * 100, 1, " %"), fn(a_ / tot * 100, 1, " %")))
+        filas.append(("TOTAL", fn(tot, 2), fn(sum(hm), 2), fn(sum(hf), 2), str(sum(causas[c]["n"] for c in orden)), "100,0 %", ""))
+        pg.llenar(["Causa", "Horas", "Horas molienda", "Horas flotación", "N° eventos", "% horas", "% acumulado"], filas, estirar=False)
+        det = [(e["area"], fd(e["fecha"]), e["turno"], e["ini"], e["fin"], fn(e["horas"], 2), e["causa"], e["detalle"]) for e in ev]
+        pg.llenar(["Área", "Fecha", "Turno", "Inicio", "Fin", "Duración (h)", "Causa", "Detalle"], det, tabla=pg.tabla2)
+        pg.dibujar()
+
     # -- P80 --------------------------------------------------------------------
     def pg_p80(self, R):
         pg, d = self.p["p80"], self.datos
@@ -1751,7 +1866,7 @@ class Ventana(QMainWindow):
         axs = pg.fig.subplots(4, 2)
         cfg = (("mibc", "MIBC (mm/min)"), ("pac", "Xantato / PAC (mm/min)"), ("pq733", "PQ 733 (mm/min)"),
                ("pq510", "PQ 510 (mm/min)"), ("dowf", "Downfroath 250 (mm/min)"), ("nash", "NaSH (valor reportado)"),
-               ("colchon", "Colchón de espuma re-cleaner (cm)"), ("m100", "% bajo malla 100 en molino 04"))
+               ("colchon", "Colchón de espuma cleaner (cm)"), ("m100", "% bajo malla 100 en molino 04"))
         for a, (k, titulo) in zip(axs.flat, cfg):
             ys = con_huecos(tv, k)
             if any(v == v for v in ys):

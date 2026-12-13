@@ -300,30 +300,33 @@ class Datos:
         return "Otros"
 
     def _jefe_detenciones(self, ws, d):
-        """Detenciones de MOLIENDA de la hoja diaria: 3.er (TA) y 4.º (TB) bloque «Inicio / Fin / Hora Detención / Detalle»."""
+        """Detenciones de la hoja diaria. Bloques «Inicio / Fin / Hora Detención / Detalle» en orden:
+        Chancado TA y TB (1.º y 2.º), MOLIENDA TA y TB (3.º y 4.º), FLOTACIÓN TA y TB (5.º y 6.º)."""
         hs = [r for r in range(1, min(ws.max_row, 260) + 1) if str(ws.cell(r, 3).value or "").strip() == "Inicio"]
-        if len(hs) < 4:
-            return
         hh = lambda v: v.strftime("%H:%M") if hasattr(v, "strftime") else (str(v) if v else "")
-        for turno, r0 in (("TA", hs[2]), ("TB", hs[3])):
-            lista = []
-            for r in range(r0 + 1, r0 + 10):
-                if str(ws.cell(r, 4).value or "").upper().startswith("TOTAL"):
-                    break
-                e = ws.cell(r, 5).value
-                if isinstance(e, dt.timedelta):
-                    h = e.total_seconds() / 3600.0
-                elif isinstance(e, dt.time):
-                    h = e.hour + e.minute / 60.0 + e.second / 3600.0
-                else:
-                    h = num(e) or 0.0
-                    h = h * 24 if 0 < h < 1 else h
-                if h <= 0:
+        for clave, bloques in (("det_mol", (("TA", 2), ("TB", 3))), ("det_flo", (("TA", 4), ("TB", 5)))):
+            for turno, k in bloques:
+                if k >= len(hs):
                     continue
-                det = str(ws.cell(r, 6).value or "").strip()
-                lista.append([hh(ws.cell(r, 3).value), hh(ws.cell(r, 4).value), round(h, 3), det, self.causa_detencion(det)])
-            if lista:
-                self.turnos[(d, turno)]["det_mol"] = lista
+                r0 = hs[k]
+                lista = []
+                for r in range(r0 + 1, r0 + 10):
+                    if str(ws.cell(r, 4).value or "").upper().startswith("TOTAL"):
+                        break
+                    e = ws.cell(r, 5).value
+                    if isinstance(e, dt.timedelta):
+                        h = e.total_seconds() / 3600.0
+                    elif isinstance(e, dt.time):
+                        h = e.hour + e.minute / 60.0 + e.second / 3600.0
+                    else:
+                        h = num(e) or 0.0
+                        h = h * 24 if 0 < h < 1 else h
+                    if h <= 0:
+                        continue
+                    det = str(ws.cell(r, 6).value or "").strip()
+                    lista.append([hh(ws.cell(r, 3).value), hh(ws.cell(r, 4).value), round(h, 3), det, self.causa_detencion(det)])
+                if lista:
+                    self.turnos[(d, turno)][clave] = lista
 
     # -- Hojas diarias (1)…(30): reactivos y -#100 por turno (promedio de las lecturas) --
     ALIAS_REAC = (("dowf", ("downfroath", "dowfroath", "downfroth", "dowfroth")),
@@ -1000,6 +1003,14 @@ def calcular(d, plan=None):
             ev.append(dict(fecha=f, turno=t, ini=ini, fin=fin, horas=h, detalle=det, causa=causa))
     R.det_todas = ev
     R.det = [e for e in ev if e["horas"] >= 1.0]
+    # todas las detenciones de molienda y flotación (para las pestañas Detenciones y Pareto)
+    R.eventos = [dict(e, area="Molienda") for e in ev]
+    for (f, t), x in sorted(d.turnos.items()):
+        if d.mes is not None and _ym(f) != d.mes:
+            continue
+        for ini, fin, h, det, causa in x.get("det_flo", []):
+            R.eventos.append(dict(fecha=f, turno=t, ini=ini, fin=fin, horas=h, detalle=det, causa=causa, area="Flotación"))
+    R.eventos.sort(key=lambda e: (e["fecha"], e["turno"], e["ini"]))
     par = {c: dict(causa=c, horas=0.0, n=0) for c in Datos.CAUSAS}
     for e in R.det:
         par[e["causa"]]["horas"] += e["horas"]
