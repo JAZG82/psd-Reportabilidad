@@ -827,6 +827,67 @@ class Resultado:
     pass
 
 
+def _hm(txt):
+    """«HH:MM» -> minutos desde las 00:00 (None si no hay hora)."""
+    try:
+        h, m = str(txt).split(":")[:2]
+        return int(h) * 60 + int(m)
+    except (ValueError, AttributeError):
+        return None
+
+
+def _intervalo(e):
+    """Intervalo (inicio, fin) del evento en minutos desde el inicio de su turno (TA 20:00, TB 08:00); None sin hora."""
+    ini = _hm(e["ini"])
+    if ini is None:
+        return None
+    base = 20 * 60 if e["turno"] == "TA" else 8 * 60
+    ini = (ini - base) % 1440
+    return ini, ini + e["horas"] * 60.0
+
+
+def _union_min(ints):
+    """Minutos cubiertos por una lista de intervalos (sin contar dos veces lo que se traslapa)."""
+    tot, fin = 0.0, None
+    for a, b in sorted(ints):
+        if fin is None or a > fin:
+            tot += b - a
+            fin = b
+        elif b > fin:
+            tot += b - fin
+            fin = b
+    return tot
+
+
+def contar_horas_unicas(eventos):
+    """Agrega a cada evento `horas_cont`: las horas que aporta sin repetir lo ya contado por otra área en el mismo turno.
+    Una detención de molienda suele detener también flotación y se registra en ambas hojas; la hora de planta detenida
+    se cuenta una sola vez. Molienda manda: a flotación solo se le cuenta lo que no traslapa con molienda."""
+    por_turno = {}
+    for e in eventos:
+        e["horas_cont"] = e["horas"]
+        e["coincide"] = 0.0
+        por_turno.setdefault((e["fecha"], e["turno"]), []).append(e)
+    for evs in por_turno.values():
+        mol = [e for e in evs if e["area"] == "Molienda"]
+        for e in evs:
+            if e["area"] == "Molienda" or not mol:
+                continue
+            it = _intervalo(e)
+            ims = [_intervalo(m) for m in mol]
+            if it is not None and all(i is not None for i in ims):
+                ya = _union_min(ims)
+                con = _union_min(ims + [it]) - ya          # minutos nuevos que aporta flotación
+                solape = max(0.0, e["horas"] - con / 60.0)
+            else:                                           # sin horas de inicio: se compara por duración
+                solape = min(e["horas"], sum(m["horas"] for m in mol))
+            e["coincide"] = round(min(solape, e["horas"]), 4)
+            e["horas_cont"] = round(max(e["horas"] - e["coincide"], 0.0), 4)
+            if e["horas_cont"] < 0.02:                      # redondeo de minutos: queda totalmente cubierto
+                e["horas_cont"], e["coincide"] = 0.0, e["horas"]
+    return eventos
+
+
 def calcular(d, plan=None):
     plan = dict(PLAN_DEFECTO, **(plan or {}))
     R = Resultado()
@@ -1011,6 +1072,7 @@ def calcular(d, plan=None):
         for ini, fin, h, det, causa in x.get("det_flo", []):
             R.eventos.append(dict(fecha=f, turno=t, ini=ini, fin=fin, horas=h, detalle=det, causa=causa, area="Flotación"))
     R.eventos.sort(key=lambda e: (e["fecha"], e["turno"], e["ini"]))
+    contar_horas_unicas(R.eventos)
     par = {c: dict(causa=c, horas=0.0, n=0) for c in Datos.CAUSAS}
     for e in R.det:
         par[e["causa"]]["horas"] += e["horas"]

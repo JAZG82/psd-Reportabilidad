@@ -389,6 +389,14 @@ def _es_num(v):
     return s.isdigit()
 
 
+CAB_DET = ["Área", "Fecha", "Turno", "Inicio", "Fin", "Duración (h)", "Horas contadas (h)", "Causa", "Coincidencia", "Detalle"]
+
+
+def _fila_det(e):
+    co = f"{fn(e['coincide'], 2)} h ya contadas en molienda" if e["coincide"] > 0.005 else ""
+    return (e["area"], fd(e["fecha"]), e["turno"], e["ini"], e["fin"], fn(e["horas"], 2), fn(e["horas_cont"], 2), e["causa"], co, e["detalle"])
+
+
 def vacio(ax, msg="Sin datos cargados para este gráfico"):
     ax.text(0.5, 0.5, msg, transform=ax.transAxes, ha="center", va="center", color=INK2)
     ax.set_xticks([])
@@ -1756,19 +1764,21 @@ class Ventana(QMainWindow):
         cb, sp = self.f_det[clave]
         area = ("Molienda", "Flotación") if cb.currentIndex() == 0 else (cb.currentText(),)
         mini = sp.value() - 1e-9
-        return [e for e in getattr(R, "eventos", []) if e["area"] in area and e["horas"] >= mini]
+        ev = [dict(e) for e in getattr(R, "eventos", []) if e["area"] in area and e["horas"] >= mini]
+        return core.contar_horas_unicas(ev)      # lo que se traslapa entre molienda y flotación se cuenta una sola vez
 
     def pg_det(self, R):
         pg = self.p["det"]
         ev = self._eventos_det(R, "det")
         filas, colores = [], []
         for e in ev:
-            filas.append((e["area"], fd(e["fecha"]), e["turno"], e["ini"], e["fin"], fn(e["horas"], 2), e["causa"], e["detalle"]))
+            filas.append(_fila_det(e))
             colores.append("#fff3cf" if e["horas"] >= 8 else None)
         if ev:
-            filas.append(("TOTAL", "", "", "", "", fn(sum(e["horas"] for e in ev), 2), "", f"{len(ev)} evento(s)"))
+            filas.append(("TOTAL", "", "", "", "", fn(sum(e["horas"] for e in ev), 2), fn(sum(e["horas_cont"] for e in ev), 2), "", "",
+                          f"{len(ev)} evento(s)"))
             colores.append(None)
-        pg.llenar(["Área", "Fecha", "Turno", "Inicio", "Fin", "Duración (h)", "Causa", "Detalle"], filas, colores)
+        pg.llenar(CAB_DET, filas, colores)
 
     def pg_par(self, R):
         pg = self.p["par"]
@@ -1777,8 +1787,10 @@ class Ventana(QMainWindow):
         ax = pg.fig.subplots(1, 1)
         causas = {}
         for e in ev:
+            if e["horas_cont"] <= 0:
+                continue                      # evento ya contado por molienda
             z = causas.setdefault(e["causa"], dict(Molienda=0.0, Flotación=0.0, n=0))
-            z[e["area"]] += e["horas"]
+            z[e["area"]] += e["horas_cont"]
             z["n"] += 1
         orden = sorted(causas, key=lambda c: -(causas[c]["Molienda"] + causas[c]["Flotación"]))
         tot = sum(causas[c]["Molienda"] + causas[c]["Flotación"] for c in orden)
@@ -1808,7 +1820,8 @@ class Ventana(QMainWindow):
         a2.plot(x, acum, color=ORANGE, marker="o", ms=4.5, mec=SURFACE, mew=1)
         a2.set_ylim(0, 105)
         a2.set_ylabel("% acumulado")
-        ax.set_title(f"Pareto de detenciones por causa (h): {fn(tot, 1)} h en {sum(causas[c]['n'] for c in orden)} evento(s)")
+        ax.set_title(f"Pareto de detenciones por causa (h, sin repetir lo que coincide entre áreas): {fn(tot, 1)} h en "
+                     f"{sum(causas[c]['n'] for c in orden)} evento(s)")
         Hover(pg.canvas, ax, [(i, hm[i] + hf[i], f"{c}\n{fn(hm[i] + hf[i], 2)} h · {causas[c]['n']} evento(s)\n"
                                                 f"Molienda {fn(hm[i], 2)} h · Flotación {fn(hf[i], 2)} h\nacumulado {fn(acum[i], 1)} %")
                               for i, c in enumerate(orden)])
@@ -1821,8 +1834,7 @@ class Ventana(QMainWindow):
                           fn(h_ / tot * 100, 1, " %"), fn(a_ / tot * 100, 1, " %")))
         filas.append(("TOTAL", fn(tot, 2), fn(sum(hm), 2), fn(sum(hf), 2), str(sum(causas[c]["n"] for c in orden)), "100,0 %", ""))
         pg.llenar(["Causa", "Horas", "Horas molienda", "Horas flotación", "N° eventos", "% horas", "% acumulado"], filas, estirar=False)
-        det = [(e["area"], fd(e["fecha"]), e["turno"], e["ini"], e["fin"], fn(e["horas"], 2), e["causa"], e["detalle"]) for e in ev]
-        pg.llenar(["Área", "Fecha", "Turno", "Inicio", "Fin", "Duración (h)", "Causa", "Detalle"], det, tabla=pg.tabla2)
+        pg.llenar(CAB_DET, [_fila_det(e) for e in ev], tabla=pg.tabla2)
         pg.dibujar()
 
     # -- P80 --------------------------------------------------------------------
