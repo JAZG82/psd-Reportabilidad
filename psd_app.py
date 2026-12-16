@@ -587,7 +587,7 @@ class Ventana(QMainWindow):
                 ("acopio", "Acopio", {"alto_fig": 6.2}),
                 ("leyes", "Leyes", {"alto_fig": 6.2}), ("rec", "Recuperación", {}),
                 ("filt", "Filtrado", {"alto_fig": 8.4}), ("p80", "P80", {"alto_fig": 6.2}),
-                ("reac", "Reactivos", {"alto_fig": 8.0}),
+                ("reac", "Reactivos", {"alto_fig": 10.0}),
                 ("det", "Detenciones", {"con_fig": False, "estirar_ultima": True}),
                 ("par", "Pareto detenciones", {"alto_fig": 5.0, "reparto": (4, 2, 3), "estirar_ultima": True}),
                 ("conc", "Conciliación", {"con_fig": False, "estirar_ultima": True}),
@@ -1890,24 +1890,28 @@ class Ventana(QMainWindow):
         pg = self.p["reac"]
         pg.limpiar()
         tv = self.turnos_vis(R)
-        axs = pg.fig.subplots(4, 2)
+        axs = pg.fig.subplots(5, 2)
         cfg = (("mibc", "MIBC (mm/min)"), ("pac", "Xantato / PAC (mm/min)"), ("pq733", "PQ 733 (mm/min)"),
-               ("pq510", "PQ 510 (mm/min)"), ("dowf", "Downfroath 250 (mm/min)"), ("nash", "NaSH (valor reportado)"),
-               ("colchon", "Colchón de espuma cleaner (cm)"), ("m100", "% bajo malla 100 en molino 04"))
+               ("pq510", "PQ 510 (mm/min)"), ("dowf", "Downfroath 250 (mm/min)"), ("nash", "Nivel de espuma de Rougher #1 (valor reportado)"),
+               ("colchon", "Colchón de espuma cleaner (cm)"), ("m100", "% bajo malla 100 en molino 04"), ("bolas", "Adición de bolas por turno (c/u)"))
         for a, (k, titulo) in zip(axs.flat, cfg):
             ys = con_huecos(tv, k)
             if any(v == v for v in ys):
-                a.plot(range(len(tv)), ys, color=BLUE, marker="o", ms=4, mec=SURFACE, mew=1)
+                if k == "bolas":                                  # adiciones discretas: barras, no línea
+                    a.bar(range(len(tv)), [v if v == v else 0 for v in ys], color=BLUE, width=0.7)
+                else:
+                    a.plot(range(len(tv)), ys, color=BLUE, marker="o", ms=4, mec=SURFACE, mew=1)
                 Hover(pg.canvas, a, [(i, v, f"{fd(tv[i]['fecha'])} {tv[i]['turno']}\n{fn(v, 1)}")
                                      for i, v in enumerate(ys) if v == v])
                 eje_turnos(a, tv, 3)
             else:
                 vacio(a, "Sin datos en los archivos cargados")
             a.set_title(titulo)
-        claves = ("mibc", "pac", "pq733", "pq510", "dowf", "nash", "colchon", "m100")
+        axs.flat[len(cfg)].remove()
+        claves = ("mibc", "pac", "pq733", "pq510", "dowf", "nash", "colchon", "m100", "bolas")
         filas = [(fd(r["fecha"]), r["turno"]) + tuple(fn(r[k], 1) for k in claves)
                  for r in filas_con_datos(tv, claves)]
-        pg.llenar(["Fecha", "Turno", "MIBC", "Xantato", "PQ 733", "PQ 510", "Downfroath", "NaSH", "Colchón", "% < M100"], filas)
+        pg.llenar(["Fecha", "Turno", "MIBC", "Xantato", "PQ 733", "PQ 510", "Downfroath", "Espuma Rougher #1", "Colchón", "% < M100", "Bolas (c/u)"], filas)
         pg.dibujar()
 
     # -- Conciliación -----------------------------------------------------------

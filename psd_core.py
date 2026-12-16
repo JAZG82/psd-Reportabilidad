@@ -338,6 +338,16 @@ class Datos:
                   ("colchon", ("colch",)),
                   ("m100_molino", ("-#100 molino 04",)))
 
+    def _jefe_bolas(self, ws, d):
+        """Fila 'Adición bolas Molino c/u' del Reporte Jefe de Turno: columna TA (E) y TB (F). Un 0 es 'no se agregó'."""
+        for r in range(15, min(ws.max_row, 40) + 1):
+            if "bolas" in str(ws.cell(r, 4).value or "").lower():
+                for turno, col in (("TA", 5), ("TB", 6)):
+                    v = num(ws.cell(r, col).value)
+                    if v is not None:
+                        self.turnos[(d, turno)]["bolas"] = v
+                return
+
     STOCK_ETIQ = (("mina cancha", "cancha_mina"), ("especial cancha", "cancha_esp"),
                   ("mina pila", "pila_mina"), ("especial pila", "pila_esp"))
 
@@ -376,6 +386,7 @@ class Datos:
                 continue
             self._jefe_stock(ws, d)
             self._jefe_detenciones(ws, d)
+            self._jefe_bolas(ws, d)
             turno_act, col_act = None, None
             for r in range(15, min(ws.max_row, 160) + 1):
                 for c in (5, 7):
@@ -929,7 +940,7 @@ def calcular(d, plan=None):
                           conc=conc, rel=rel, rec=rec, cab_in=cab_in, conc_in=conc_in, rel_in=rel_in, rec_in=rec_in,
                           m100=x.get("m100_molino"), mibc=x.get("mibc"), pac=x.get("pac"),
                           pq733=x.get("pq733"), pq510=x.get("pq510"), dowf=x.get("dowf"),
-                          nash=x.get("nash"), colchon=x.get("colchon")))
+                          nash=x.get("nash"), colchon=x.get("colchon"), bolas=x.get("bolas")))
     R.turnos = filas
     for f, t, clave, n in d.avisos_cons:
         nom = {"cab": "cabeza", "conc": "concentrado", "rel": "relave"}[clave]
