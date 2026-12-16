@@ -210,7 +210,13 @@ class Datos:
         """Incorpora lo leído en `t`; los meses que trae el archivo REEMPLAZAN a los ya cargados (sin duplicar)."""
         ok = lambda f: f is not None and f.year >= 2020
         if tipo == "jefe":
-            meses = {_ym(f) for (f, _) in t.turnos if ok(f)} | {_ym(f) for f in t.dias if ok(f)}
+            # Solo cuentan los meses con datos reales: una plantilla vacía (p. ej. «… BASE.xlsx») más nueva que el
+            # archivo del mes NO debe borrar lo ya cargado.
+            con_datos = lambda x: any(isinstance(v, (int, float)) and v > 0 for v in x.values())
+            meses = {_ym(f) for (f, _), x in t.turnos.items() if ok(f) and con_datos(x)} | \
+                    {_ym(f) for f, x in t.dias.items() if ok(f) and con_datos(x)}
+            t.turnos = defaultdict(dict, {k: v for k, v in t.turnos.items() if _ym(k[0]) in meses})
+            t.dias = defaultdict(dict, {k: v for k, v in t.dias.items() if _ym(k) in meses})
             for k in [k for k in self.turnos if _ym(k[0]) in meses]:
                 del self.turnos[k]
             for k in [k for k in self.dias if _ym(k) in meses]:
