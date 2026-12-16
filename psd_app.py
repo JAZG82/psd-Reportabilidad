@@ -703,7 +703,9 @@ class Ventana(QMainWindow):
         v.addWidget(QLabel(
             "Indique la carpeta donde está cada tipo de planilla (puede ser una carpeta de SharePoint sincronizada con OneDrive).\n"
             "Log y Recepción: se usa el archivo más reciente. Jefe de Turno, Control de Muestras, P80 y Filtrado: se leen todos los "
-            "archivos de la carpeta (un mes por archivo, o varios)."))
+            "archivos de la carpeta (un mes por archivo, o varios).\n"
+            "Se buscan también en todas las subcarpetas (se omiten «Borrado», los archivos de más de 200 días y los no "
+            "descargados de OneDrive).\nPuede indicar la misma carpeta raíz en todos los tipos: cada planilla se reconoce por su contenido."))
         g = QGridLayout()
         v.addLayout(g)
         act = self._origenes()
@@ -734,6 +736,29 @@ class Ventana(QMainWindow):
         if nuevo and QMessageBox.question(self, "Carpetas de origen", "Guardado. ¿Cargar ahora las planillas de esas carpetas?") == QMessageBox.Yes:
             self.actualizar_origen(True)
 
+    @staticmethod
+    def _planillas_de(carpeta, dias=200):
+        """Planillas .xlsx/.xlsm de la carpeta y TODAS sus subcarpetas, de la más reciente a la más antigua.
+        Se omiten carpetas ocultas o «Borrado», archivos temporales, los modificados hace más de `dias` días y los
+        que están solo en la nube (no descargados: abrirlos los bajaría uno por uno)."""
+        import time
+        limite = time.time() - dias * 86400
+        out = []
+        for raiz, subs, archivos in os.walk(carpeta):
+            subs[:] = [d for d in subs if not d.startswith(".") and d.lower() not in ("borrado", "papelera", "__macosx")]
+            for f in archivos:
+                if not f.lower().endswith((".xlsx", ".xlsm")) or f.startswith(("~$", ".")):
+                    continue
+                r = os.path.join(raiz, f)
+                try:
+                    st = os.stat(r)
+                except OSError:
+                    continue
+                if st.st_mtime < limite or (st.st_size > 0 and getattr(st, "st_blocks", 1) == 0):
+                    continue
+                out.append((st.st_mtime, r))
+        return [r for _m, r in sorted(out, reverse=True)]
+
     def actualizar_origen(self, avisar=True):
         org = self._origenes()
         if not org:
@@ -748,9 +773,8 @@ class Ventana(QMainWindow):
                 if not os.path.isdir(carpeta):
                     problemas.append(f"{core.NOMBRES[tipo]}: la carpeta no existe o no está disponible ({carpeta})")
                     continue
-                fs = sorted((os.path.join(carpeta, f) for f in os.listdir(carpeta)
-                             if f.lower().endswith((".xlsx", ".xlsm")) and not f.startswith("~$")),
-                            key=os.path.getmtime, reverse=True)
+                fs = self._planillas_de(carpeta)
+                tipos = self.__dict__.setdefault("_tipos", {})      # (ruta, mtime) -> tipo | None: no reabrir lo ya clasificado
                 elegidos, revisados = [], 0
                 for r in fs:
                     mt = os.path.getmtime(r)
@@ -758,15 +782,20 @@ class Ventana(QMainWindow):
                         if tipo not in core.MENSUALES:
                             break                      # el más reciente ya está cargado
                         continue
-                    revisados += 1
-                    if revisados > 60:
-                        problemas.append(f"{core.NOMBRES[tipo]}: demasiadas planillas en la carpeta; se revisaron las 60 más recientes")
-                        break
-                    try:
-                        t, _h = core.tipo_de_archivo(r)       # apertura liviana
-                    except Exception as ex:
-                        problemas.append(f"{os.path.basename(r)}: no se pudo abrir ({ex})")
-                        continue
+                    if (r, mt) in tipos:
+                        t = tipos[(r, mt)]
+                    else:
+                        revisados += 1
+                        if revisados > 150:
+                            problemas.append(f"{core.NOMBRES[tipo]}: demasiadas planillas bajo la carpeta; se revisaron las 150 más recientes")
+                            break
+                        try:
+                            t, _h = core.tipo_de_archivo(r)   # apertura liviana
+                        except Exception as ex:
+                            tipos[(r, mt)] = None
+                            problemas.append(f"{os.path.basename(r)}: no se pudo abrir ({ex})")
+                            continue
+                        tipos[(r, mt)] = t
                     if t != tipo:
                         continue                           # no es de este tipo: se ignora sin leerla
                     elegidos.append((r, tipo, mt))
