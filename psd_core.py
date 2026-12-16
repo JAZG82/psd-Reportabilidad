@@ -339,14 +339,28 @@ class Datos:
                   ("m100_molino", ("-#100 molino 04",)))
 
     def _jefe_bolas(self, ws, d):
-        """Fila 'Adición bolas Molino c/u' del Reporte Jefe de Turno: columna TA (E) y TB (F). Un 0 es 'no se agregó'."""
+        """Bolas del Reporte Jefe de Turno, TA (col E) y TB (col F). Un 0 es 'no se agregó'.
+        Formato antiguo: «Adición bolas Molino c/u» (rótulo en col D). Formato nuevo (desde dic-26): «Bolas adicionadas» [N°]
+        y «Kg/ton bola adicionada» (rótulo en col C); «Bolas a adicionar» es el plan y no se usa."""
+        cant, kgt = None, None
         for r in range(15, min(ws.max_row, 40) + 1):
-            if "bolas" in str(ws.cell(r, 4).value or "").lower():
-                for turno, col in (("TA", 5), ("TB", 6)):
-                    v = num(ws.cell(r, col).value)
-                    if v is not None:
-                        self.turnos[(d, turno)]["bolas"] = v
-                return
+            for c in (3, 4):
+                t = " ".join(str(ws.cell(r, c).value or "").lower().split())
+                if not t or "bola" not in t:
+                    continue
+                if t.startswith("kg/ton"):
+                    kgt = kgt or r
+                elif "a adicionar" in t:
+                    continue
+                elif cant is None:
+                    cant = r
+        for fila, clave in ((cant, "bolas"), (kgt, "bolas_kgt")):
+            if fila is None:
+                continue
+            for turno, col in (("TA", 5), ("TB", 6)):
+                v = num(ws.cell(fila, col).value)
+                if v is not None:
+                    self.turnos[(d, turno)][clave] = v
 
     STOCK_ETIQ = (("mina cancha", "cancha_mina"), ("especial cancha", "cancha_esp"),
                   ("mina pila", "pila_mina"), ("especial pila", "pila_esp"))
@@ -940,7 +954,7 @@ def calcular(d, plan=None):
                           conc=conc, rel=rel, rec=rec, cab_in=cab_in, conc_in=conc_in, rel_in=rel_in, rec_in=rec_in,
                           m100=x.get("m100_molino"), mibc=x.get("mibc"), pac=x.get("pac"),
                           pq733=x.get("pq733"), pq510=x.get("pq510"), dowf=x.get("dowf"),
-                          nash=x.get("nash"), colchon=x.get("colchon"), bolas=x.get("bolas")))
+                          nash=x.get("nash"), colchon=x.get("colchon"), bolas=x.get("bolas"), bolas_kgt=x.get("bolas_kgt")))
     R.turnos = filas
     for f, t, clave, n in d.avisos_cons:
         nom = {"cab": "cabeza", "conc": "concentrado", "rel": "relave"}[clave]

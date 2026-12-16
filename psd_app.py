@@ -1893,7 +1893,8 @@ class Ventana(QMainWindow):
         axs = pg.fig.subplots(5, 2)
         cfg = (("mibc", "MIBC (mm/min)"), ("pac", "Xantato / PAC (mm/min)"), ("pq733", "PQ 733 (mm/min)"),
                ("pq510", "PQ 510 (mm/min)"), ("dowf", "Downfroath 250 (mm/min)"), ("nash", "Nivel de espuma de Rougher #1 (valor reportado)"),
-               ("colchon", "Colchón de espuma cleaner (cm)"), ("m100", "% bajo malla 100 en molino 04"), ("bolas", "Adición de bolas por turno (c/u)"))
+               ("colchon", "Colchón de espuma cleaner (cm)"), ("m100", "% bajo malla 100 en molino 04"), ("bolas", "Adición de bolas por turno (c/u)"),
+               ("bolas_kgt", "Consumo de bolas (kg/ton)"))
         for a, (k, titulo) in zip(axs.flat, cfg):
             ys = con_huecos(tv, k)
             if any(v == v for v in ys):
@@ -1907,11 +1908,12 @@ class Ventana(QMainWindow):
             else:
                 vacio(a, "Sin datos en los archivos cargados")
             a.set_title(titulo)
-        axs.flat[len(cfg)].remove()
-        claves = ("mibc", "pac", "pq733", "pq510", "dowf", "nash", "colchon", "m100", "bolas")
-        filas = [(fd(r["fecha"]), r["turno"]) + tuple(fn(r[k], 1) for k in claves)
+        for a in axs.flat[len(cfg):]:
+            a.remove()
+        claves = ("mibc", "pac", "pq733", "pq510", "dowf", "nash", "colchon", "m100", "bolas", "bolas_kgt")
+        filas = [(fd(r["fecha"]), r["turno"]) + tuple(fn(r[k], 2 if k == "bolas_kgt" else 1) for k in claves)
                  for r in filas_con_datos(tv, claves)]
-        pg.llenar(["Fecha", "Turno", "MIBC", "Xantato", "PQ 733", "PQ 510", "Downfroath", "Espuma Rougher #1", "Colchón", "% < M100", "Bolas (c/u)"], filas)
+        pg.llenar(["Fecha", "Turno", "MIBC", "Xantato", "PQ 733", "PQ 510", "Downfroath", "Espuma Rougher #1", "Colchón", "% < M100", "Bolas (c/u)", "Bolas kg/ton"], filas)
         pg.dibujar()
 
     # -- Conciliación -----------------------------------------------------------
