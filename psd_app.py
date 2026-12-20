@@ -1314,7 +1314,7 @@ class Ventana(QMainWindow):
              f"dos productos con CuT − CuS, {K['n_rec_in']} turnos"),
         ]
         # Orden lógico por etapa del proceso: avance → recepción → alimentación (molienda y leyes de cabeza)
-        # → concentrado → recuperaciones. Cada bloque lleva una fila de título.
+        # → recuperaciones → concentrado. Cada bloque lleva una fila de título.
         etapas = (
             ("AVANCE DEL MES", ("Tiempo transcurrido del mes",)),
             ("RECEPCIÓN DE MINERAL", ("Mineral recibido de productores (t húmedas)", "Mineral especial recibido (t húmedas)",
@@ -1323,11 +1323,11 @@ class Ventana(QMainWindow):
                                        "Agua de mar consumida (m³)", "Agua de mar TA (m³)", "Agua de mar TB (m³)",
                                        "Agua de mar (m³/t molida)", "Ley cabeza CuT (%)", "Ley cabeza CuS (%)",
                                        "Ley cabeza Cu insoluble (%)", "Cu fino alimentado (t)", "Cu insoluble alimentado (t)")),
+            ("RECUPERACIONES", ("Recuperación balance de masa (%)", "Recuperación por leyes (%)",
+                                "Recuperación Cu insoluble, balance de masa (%)", "Recuperación Cu insoluble, por leyes (%)")),
             ("CONCENTRADO", ("Concentrado filtrado seco (DMT)", "Concentrado filtrado húmedo (t)",
                              "Ley concentrado filtrado CuT (%)", "Ley concentrado filtrado Cu insoluble (%)",
                              "Cu fino filtrado (t)", "Cu insoluble filtrado (t)")),
-            ("RECUPERACIONES", ("Recuperación balance de masa (%)", "Recuperación por leyes (%)",
-                                "Recuperación Cu insoluble, balance de masa (%)", "Recuperación Cu insoluble, por leyes (%)")),
         )
         por_rotulo = {f[0]: f for f in filas}
         ordenadas, colores_r, usados = [], [], set()
