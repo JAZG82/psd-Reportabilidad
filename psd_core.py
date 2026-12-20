@@ -340,7 +340,7 @@ class Datos:
                   ("pac", ("xantato", "pax", "pac ", "socol", "solcol")),
                   ("pq510", ("510",)),
                   ("pq733", ("733",)),
-                  ("nash", ("nash", "nahs")),
+                  ("nash", ("nash", "nahs", "rougher #1", "rougher#1", "rougher 1")),   # desde dic-26: «Colchon Espuma ROUGHER #1»
                   ("colchon", ("colch",)),
                   ("m100_molino", ("-#100 molino 04",)))
 
