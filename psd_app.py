@@ -1313,7 +1313,51 @@ class Ventana(QMainWindow):
              core.evaluar_plan_in(K["rec_in_leyes"], pl),
              f"dos productos con CuT − CuS, {K['n_rec_in']} turnos"),
         ]
-        pg.llenar(["Indicador", "Real", "Plan", "Avance / diferencia", "Nota"], filas)
+        # Orden lógico por etapa del proceso: avance → recepción → alimentación (molienda y leyes de cabeza)
+        # → concentrado → recuperaciones. Cada bloque lleva una fila de título.
+        etapas = (
+            ("AVANCE DEL MES", ("Tiempo transcurrido del mes",)),
+            ("RECEPCIÓN DE MINERAL", ("Mineral recibido de productores (t húmedas)", "Mineral especial recibido (t húmedas)",
+                                      "Ley CuT del mineral recibido (%)")),
+            ("ALIMENTACIÓN A PLANTA", ("Molienda (t)", "Horas molino (h)", "Rate molino (t/h)",
+                                       "Agua de mar consumida (m³)", "Agua de mar TA (m³)", "Agua de mar TB (m³)",
+                                       "Agua de mar (m³/t molida)", "Ley cabeza CuT (%)", "Ley cabeza CuS (%)",
+                                       "Ley cabeza Cu insoluble (%)", "Cu fino alimentado (t)", "Cu insoluble alimentado (t)")),
+            ("CONCENTRADO", ("Concentrado filtrado seco (DMT)", "Concentrado filtrado húmedo (t)",
+                             "Ley concentrado filtrado CuT (%)", "Ley concentrado filtrado Cu insoluble (%)",
+                             "Cu fino filtrado (t)", "Cu insoluble filtrado (t)")),
+            ("RECUPERACIONES", ("Recuperación balance de masa (%)", "Recuperación por leyes (%)",
+                                "Recuperación Cu insoluble, balance de masa (%)", "Recuperación Cu insoluble, por leyes (%)")),
+        )
+        por_rotulo = {f[0]: f for f in filas}
+        ordenadas, colores_r, usados = [], [], set()
+        for titulo, rotulos in etapas:
+            bloque = [por_rotulo[r] for r in rotulos if r in por_rotulo]
+            if not bloque:
+                continue
+            ordenadas.append((titulo, "", "", "", ""))
+            colores_r.append("#dce6f1")
+            for f in bloque:
+                ordenadas.append(f)
+                colores_r.append(None)
+                usados.add(f[0])
+        resto = [f for f in filas if f[0] not in usados]      # cualquier indicador nuevo no listado: al final, sin perderse
+        if resto:
+            ordenadas.append(("OTROS", "", "", "", ""))
+            colores_r.append("#dce6f1")
+            for f in resto:
+                ordenadas.append(f)
+                colores_r.append(None)
+        filas = ordenadas
+        pg.llenar(["Indicador", "Real", "Plan", "Avance / diferencia", "Nota"], filas, colores_r)
+        for i, f in enumerate(filas):
+            if colores_r[i] == "#dce6f1":
+                for j in range(5):
+                    it = pg.tabla.item(i, j)
+                    if it is not None:
+                        ft = it.font()
+                        ft.setBold(True)
+                        it.setFont(ft)
         pg.tabla.setColumnWidth(0, 270)
         ax = pg.fig.add_subplot(111)
         if K["molido"] == 0 and K["dry"] == 0:
