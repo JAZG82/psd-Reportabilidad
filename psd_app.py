@@ -595,6 +595,17 @@ class Ventana(QMainWindow):
             pg = Pagina(**kw)
             self.p[clave] = pg
             self.tabs.addTab(pg, titulo)
+        self.cb_reac_u = QComboBox()
+        self.cb_reac_u.addItems(["mm/min (como se reporta)", "g/ton (g de reactivo por t molida)"])
+        self.cb_reac_u.setToolTip("g/ton = flujo (mm/min = cc/min) × g/cc × 60 × horas de molino del turno / toneladas molidas del turno.\n"
+                                  + "\n".join(f"{k}: {v[0]} g/cc — {v[1]}" for k, v in core.REAC_G_POR_CC.items()))
+        self.cb_reac_u.currentIndexChanged.connect(lambda _: self.pg_reac(self.R) if getattr(self, "R", None) else None)
+        fila_r = QHBoxLayout()
+        fila_r.setContentsMargins(6, 4, 6, 0)
+        fila_r.addWidget(QLabel("<b>Reactivos en</b>"))
+        fila_r.addWidget(self.cb_reac_u)
+        fila_r.addStretch(1)
+        self.p["reac"].layout().insertLayout(0, fila_r)
         self.cb_rec = QComboBox()
         self.cb_rec.addItems(["Día (mes en curso)", "Semana", "Mes"])
         self.cb_rec.currentIndexChanged.connect(lambda _: self.pg_recep(self.R) if getattr(self, "R", None) else None)
@@ -1963,9 +1974,13 @@ class Ventana(QMainWindow):
         pg = self.p["reac"]
         pg.limpiar()
         tv = self.turnos_vis(R)
+        gt = self.cb_reac_u.currentIndex() == 1                 # g/ton en vez de mm/min
+        if gt:                                                  # una copia por turno con la dosis ya convertida
+            tv = [dict(r, **{k: core.g_por_ton(r, k) for k in core.REAC_G_POR_CC}) for r in tv]
+        u = "g/ton" if gt else "mm/min"
         axs = pg.fig.subplots(5, 2)
-        cfg = (("mibc", "MIBC (mm/min)"), ("pac", "Xantato / PAC (mm/min)"), ("pq733", "PQ 733 (mm/min)"),
-               ("pq510", "PQ 510 (mm/min)"), ("dowf", "Downfroath 250 (mm/min)"), ("nash", "Nivel de espuma de Rougher #1 (valor reportado)"),
+        cfg = (("mibc", f"MIBC ({u})"), ("pac", f"Xantato / PAC ({u})"), ("pq733", f"PQ 733 ({u})"),
+               ("pq510", f"PQ 510 ({u})"), ("dowf", f"Downfroath 250 ({u})"), ("nash", "Nivel de espuma de Rougher #1 (valor reportado)"),
                ("colchon", "Colchón de espuma cleaner (cm)"), ("m100", "% bajo malla 100 en molino 04"), ("bolas", "Adición de bolas por turno (c/u)"),
                ("bolas_kgt", "Consumo de bolas (kg/ton)"))
         for a, (k, titulo) in zip(axs.flat, cfg):
@@ -1986,7 +2001,7 @@ class Ventana(QMainWindow):
         claves = ("mibc", "pac", "pq733", "pq510", "dowf", "nash", "colchon", "m100", "bolas", "bolas_kgt")
         filas = [(fd(r["fecha"]), r["turno"]) + tuple(fn(r[k], 2 if k == "bolas_kgt" else 1) for k in claves)
                  for r in filas_con_datos(tv, claves)]
-        pg.llenar(["Fecha", "Turno", "MIBC", "Xantato", "PQ 733", "PQ 510", "Downfroath", "Espuma Rougher #1", "Colchón", "% < M100", "Bolas (c/u)", "Bolas kg/ton"], filas)
+        pg.llenar(["Fecha", "Turno"] + [f"{n} ({u})" for n in ("MIBC", "Xantato", "PQ 733", "PQ 510", "Downfroath")] + ["Espuma Rougher #1", "Colchón", "% < M100", "Bolas (c/u)", "Bolas kg/ton"], filas)
         pg.dibujar()
 
     # -- Conciliación -----------------------------------------------------------

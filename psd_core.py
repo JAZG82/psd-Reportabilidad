@@ -159,6 +159,26 @@ def _semana(f):
     return f - dt.timedelta(days=f.weekday())
 
 
+# Reactivos de flotación: el Reporte Jefe de Turno da el flujo en mm/min y 1 mm = 1 cc (cm³) por minuto.
+# g por cc de lo dosificado: densidad (HDS, valor medio del rango) o, para el xantato, la concentración preparada.
+REAC_G_POR_CC = {
+    "mibc": (0.808, "MIBC puro, GE 0,808 (HDS)"),
+    "pac": (0.075, "Xantato PAX en solución, 75 g/L"),
+    "pq733": (1.085, "PQ C733 sin diluir, GE 1,07–1,10 (HDS, valor medio)"),
+    "pq510": (1.11, "PQ C510 sin diluir, GE 1,10–1,12 (HDS, valor medio)"),
+    "dowf": (0.95, "Dowfroth 250 sin diluir, GE típico 0,95 (la HDS no lo informa)"),
+}
+
+
+def g_por_ton(r, clave):
+    """Dosis en g/t molida del turno: flujo (mm/min = cc/min) × g/cc × 60 × horas de molino operando / toneladas molidas.
+    None si falta el flujo, las horas o el tonelaje."""
+    v, h, t = r.get(clave), r.get("horas"), r.get("molido")
+    if not v or v <= 0 or not h or h <= 0 or not t or t <= 0:
+        return None
+    return v * REAC_G_POR_CC[clave][0] * 60.0 * h / t
+
+
 class Datos:
     def __init__(self):
         self.turnos = defaultdict(dict)   # (fecha, 'TA'|'TB') -> campos
