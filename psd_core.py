@@ -119,7 +119,8 @@ def _fecha_valida(v):
 
 def leer_registro(ws):
     """Registro-Lotes: cada lote ocupa un bloque Bruto / Tara / NETO con una fila de fechas por camión.
-    Hay dos disposiciones (kg antigua y t reciente); se detecta por la fila 'Bruto'."""
+    Hay varias disposiciones (kg antigua, t reciente y, desde el lote ~270, con una fila extra «Pat Camion» entre la
+    fecha y el bruto: el rótulo del lote queda dos filas sobre «Bruto»); se detecta por la fila 'Bruto'."""
     maxc = 60
     rows = list(ws.iter_rows(min_row=1, max_row=ws.max_row, max_col=maxc, values_only=True))
     lotes, camiones = {}, []
@@ -129,7 +130,7 @@ def leer_registro(ws):
         rt, rn = rows[i + 1], rows[i + 2]
         if not (str(rt[4]).strip().lower() == "tara" and str(rn[4]).strip().lower() == "neto"):
             continue
-        k_lote = next((k for k in (i, i - 1) if isinstance(rows[k][0], str) and RE_LOTE.search(rows[k][0].upper())), None)
+        k_lote = next((k for k in (i, i - 1, i - 2) if k >= 0 and isinstance(rows[k][0], str) and RE_LOTE.search(rows[k][0].upper())), None)
         if k_lote is None:
             continue
         n = int(RE_LOTE.search(rows[k_lote][0].upper()).group(1))
