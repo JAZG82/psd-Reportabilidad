@@ -160,6 +160,102 @@ def _semana(f):
     return f - dt.timedelta(days=f.weekday())
 
 
+# --- balance semanal de agua (agua recuperada del depósito = agua que no es mar) -------------------
+SOLIDOS_FLOT = (0.34, 0.355, 0.37)   # % sólidos (fracción masa) alimentación flotación Rougher (Marcy): mín, medio, máx. EDITABLE
+AGUA_MAR_M3H = 410.0                 # m³ de agua de mar = 410 × horas de bomba (medido varias veces; es volumen, no caudal)
+MIN_TURNOS_AGUA = 3                  # menos turnos con molino operando => «dato insuficiente»
+RE_FS_TRANQUE = re.compile(r"tranque|recuperaci[oó]n", re.I)
+RE_FS_ESTADO = re.compile(r"\bf\s*/\s*s\b|fuera\s+de\s+servicio|sin\s+impulsi[oó]n|baja\s+impulsi[oó]n", re.I)
+
+
+def detecta_fs_tranque(linea):
+    """Mención de bomba de tranque/recuperación fuera de servicio en una línea de Novedades (puede ser falso positivo)."""
+    return bool(RE_FS_TRANQUE.search(linea) and RE_FS_ESTADO.search(linea))
+
+
+def agua_requerida(t_secas, s):
+    """m³ de agua de la pulpa a s sólidos (fracción masa): t_secas·(1−s)/s."""
+    return t_secas * (1 - s) / s
+
+
+def balance_agua_semanal(dias, humedad_lotes=None, solidos=SOLIDOS_FLOT, min_turnos=MIN_TURNOS_AGUA):
+    """Balance semanal (lunes–domingo) de agua por diferencia.
+
+    dias: filas de R.dias (fecha, mol_ta/tb [t secas], agua_ta/tb [m³ mar], opcional fs_tranque).
+    humedad_lotes: callable(lunes, domingo) -> (H fracción base húmeda | None, texto origen) o None.
+    solidos: (mín, medio, máx) fracción. Recuperada = requerida − mar − humedad; rango: S máx → mínimo, S mín → máximo."""
+    s_lo, s_md, s_hi = sorted(solidos)
+    semanas = defaultdict(list)
+    for r in dias:
+        semanas[_semana(r["fecha"])].append(r)
+    res = []
+    for lun in sorted(semanas):
+        rs = sorted(semanas[lun], key=lambda r: r["fecha"])
+        dom = lun + dt.timedelta(days=6)
+        turnos_op = [(r["fecha"], t) for r in rs for t in ("ta", "tb") if r["mol_" + t] > 0]
+        t_sec = sum(r["mol_" + t] for r in rs for t in ("ta", "tb") if r["mol_" + t] > 0)
+        mar = sum(r["agua_ta"] + r["agua_tb"] for r in rs)
+        mar_sin_mol = sum(r["agua_" + t] for r in rs for t in ("ta", "tb") if r["mol_" + t] <= 0)
+        mar0 = [(f, t.upper()) for f, t in turnos_op if next(r for r in rs if r["fecha"] == f)["agua_" + t] <= 0]
+        fs = [(r["fecha"], r["fs_tranque"]) for r in rs if r.get("fs_tranque")]
+        parcial = len({r["fecha"] for r in rs}) < 7
+        H, h_txt = (humedad_lotes(lun, dom) if humedad_lotes else (None, "sin datos de Recepción"))
+        fila = dict(lunes=lun, domingo=dom, desde=rs[0]["fecha"], hasta=rs[-1]["fecha"], dias=len({r["fecha"] for r in rs}), parcial=parcial, turnos_op=len(turnos_op),
+                    t_secas=t_sec, mar=mar, mar_sin_molienda=mar_sin_mol, turnos_mar0=mar0, fs=fs,
+                    humedad=H or 0.0, humedad_origen=h_txt, insuficiente=len(turnos_op) < min_turnos,
+                    s=(s_lo, s_md, s_hi), obs=[])
+        if fila["insuficiente"] or t_sec <= 0:
+            fila["insuficiente"] = True
+            fila["obs"].append(f"dato insuficiente (< {min_turnos} turnos con molino operando)")
+            for k in ("mar_t", "req_lo", "req_md", "req_hi", "rec_min", "rec_med", "rec_max", "rec_t_min", "rec_t_med", "rec_t_max", "hum_m3"):
+                fila[k] = None
+        else:
+            h = H or 0.0
+            hum = t_sec * h / (1 - h)
+            fila["hum_m3"] = hum
+            fila["mar_t"] = mar / t_sec
+            fila["req_hi"], fila["req_md"], fila["req_lo"] = (agua_requerida(t_sec, s) for s in (s_lo, s_md, s_hi))  # req_hi: S bajo -> más agua
+            fila["rec_max"] = fila["req_hi"] - mar - hum
+            fila["rec_med"] = fila["req_md"] - mar - hum
+            fila["rec_min"] = fila["req_lo"] - mar - hum
+            for a, b in (("t_min", "rec_min"), ("t_med", "rec_med"), ("t_max", "rec_max")):
+                fila["rec_" + a] = fila[b] / t_sec
+            if fila["rec_med"] < 0:
+                fila["obs"].append("recuperada media negativa: el mar medido excede lo requerido (revisar horas de bomba / sólidos)")
+        if parcial:
+            fila["obs"].append(f"semana parcial ({fila['dias']} días)")
+        if mar0:
+            fila["obs"].append("mar = 0 con molino operando en " + ", ".join(f"{f.day:02d}-{f.month:02d} {t}" for f, t in mar0))
+        if mar_sin_mol > 0:
+            fila["obs"].append(f"incluye {mar_sin_mol:.0f} m³ de mar en turnos sin molienda")
+        if not H:
+            fila["obs"].append("humedad del mineral: " + h_txt + " (se usa 0)")
+        if fs:
+            fila["obs"].append(f"mención en Novedades de bomba tranque/recuperación F/S ({len(fs)} día(s)), revisar")
+        res.append(fila)
+    return res
+
+
+def humedad_ponderada_lotes(rec):
+    """Devuelve callable(lunes, domingo) -> (H, origen): %H de lotes de mineral recibidos, ponderada por peso húmedo;
+    usa los lotes de la semana (por fecha) y, si no hay, los del mes."""
+    lotes = [l for l in (rec or {}).get("lotes_todos", []) if l.get("hum") is not None and l.get("wet")]
+    mes = [l for l in (rec or {}).get("lotes", []) if l.get("hum") is not None and l.get("wet")]
+
+    def pond(ls):
+        w = sum(l["wet"] for l in ls)
+        return sum(l["wet"] * l["hum"] for l in ls) / w / 100.0 if w else None
+
+    def f(lun, dom):
+        sem = [l for l in lotes if l.get("fecha") and lun <= l["fecha"] <= dom]
+        if sem and pond(sem) is not None:
+            return pond(sem), f"{len(sem)} lotes de la semana"
+        if mes and pond(mes) is not None:
+            return pond(mes), f"{len(mes)} lotes del mes (sin lotes esa semana)"
+        return None, "sin lotes con humedad en Recepción"
+    return f
+
+
 # Reactivos de flotación: el Reporte Jefe de Turno da el flujo en mm/min y 1 mm = 1 cc (cm³) por minuto.
 # g por cc de lo dosificado: densidad (HDS, valor medio del rango) o, para el xantato, la concentración preparada.
 REAC_G_POR_CC = {
@@ -545,6 +641,7 @@ class Datos:
             self._jefe_stock(ws, d)
             self._jefe_detenciones(ws, d)
             self._jefe_bolas(ws, d)
+            self._jefe_novedades(ws, d)
             turno_act, col_act = None, None
             for r in range(15, min(ws.max_row, 160) + 1):
                 for c in (5, 7):
@@ -566,6 +663,32 @@ class Datos:
                 vals = [v for v in vals if v is not None]
                 if vals:
                     self.turnos[(d, turno_act)][clave] = sum(vals) / len(vals)
+
+    def _jefe_novedades(self, ws, d):
+        """Novedades (texto libre, col. C): líneas que mencionan la bomba de tranque/recuperación fuera de servicio.
+        Se guarda en dias[d]["fs_tranque"] como lista de «TA: texto». Es solo una mención: puede haber falsos positivos."""
+        turno, hits = None, []
+        for r in range(100, min(ws.max_row, 260) + 1):
+            v = ws.cell(r, 3).value
+            if not isinstance(v, str):
+                continue
+            m = re.match(r"\s*novedades\s+(ta|tb)\b", v, re.I)
+            if m:
+                turno = m.group(1).upper()
+                continue
+            if re.match(r"\s*equipos\s+m[oó]viles", v, re.I):
+                break
+            if turno is None:
+                continue
+            for linea in v.split("\n"):
+                if detecta_fs_tranque(linea):
+                    hits.append(f"{turno}: {linea.strip()}")
+            if str(v).strip() in ("TA", "TB"):
+                turno = None
+        if hits:
+            self.dias[d]["fs_tranque"] = hits
+        else:
+            self.dias[d].pop("fs_tranque", None)
 
     # -- Recepción de mineral y lotes de chancado -----------------------------------
     def _recepcion(self, wb):
@@ -1229,6 +1352,7 @@ def calcular(d, plan=None):
             dry=sum(l["dry"] for l in ls if l["dry"] is not None) / 1000.0,
             wet_jt=(dj.get("filt_ta", 0) + dj.get("filt_tb", 0)) if "filt_ta" in dj else None,
             agua_ta=dj.get("agua_ta", 0.0) or 0.0, agua_tb=dj.get("agua_tb", 0.0) or 0.0,
+            fs_tranque=dj.get("fs_tranque") or [],
             cu_filt=cu_f, cu_alim=cu_a,
             rec_acum=(cum_cu_filt / cum_cu_alim * 100) if cum_cu_alim >= 10 else None,
             rec_in_acum=(cum_in_filt / cum_in_alim * 100) if cum_in_alim >= 5 else None))

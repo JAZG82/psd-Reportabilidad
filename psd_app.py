@@ -745,7 +745,7 @@ class Ventana(QMainWindow):
         root.addWidget(self.tabs, 1)
         self.p = {}
         for clave, titulo, kw in (
-                ("resumen", "Resumen", {"alto_fig": 3.4, "reparto": (2, 3), "estirar_ultima": True}), ("oper", "Operación", {"alto_fig": 6.2}), ("agua", "Agua de mar", {"alto_fig": 8.4}),
+                ("resumen", "Resumen", {"alto_fig": 3.4, "reparto": (2, 3), "estirar_ultima": True}), ("oper", "Operación", {"alto_fig": 6.2}), ("agua", "Agua de mar", {"alto_fig": 12.0, "reparto": (4, 2, 2)}),
                 ("recep", "Recepción", {"alto_fig": 6.2}), ("lotes", "Lotes", {"alto_fig": 3.6, "reparto": (2, 3), "estirar_ultima": True}),
                 ("acopio", "Acopio", {"alto_fig": 6.2}),
                 ("leyes", "Leyes", {"alto_fig": 6.2}), ("rec", "Recuperación", {}),
@@ -769,6 +769,25 @@ class Ventana(QMainWindow):
         fila_r.addWidget(self.cb_reac_u)
         fila_r.addStretch(1)
         self.p["reac"].layout().insertLayout(0, fila_r)
+        self.p["agua"].agregar_tabla()
+        fila_a = QHBoxLayout()
+        fila_a.setContentsMargins(6, 4, 6, 0)
+        fila_a.addWidget(QLabel("<b>Sólidos alimentación flotación Rougher (Marcy)</b> — balance semanal:"))
+        self.sp_sol = []
+        for rot, val in zip(("mín", "medio", "máx"), core.SOLIDOS_FLOT):
+            fila_a.addWidget(QLabel(rot))
+            sp_ = QDoubleSpinBox()
+            sp_.setRange(15, 70)
+            sp_.setDecimals(1)
+            sp_.setSingleStep(0.5)
+            sp_.setSuffix(" %")
+            sp_.setValue(val * 100)
+            sp_.setToolTip("% de sólidos en masa. Rango medido en Marcy: 34–37 %. Recuperada máxima con el mínimo, mínima con el máximo.")
+            sp_.valueChanged.connect(lambda _: self.pg_agua(self.R) if getattr(self, "R", None) else None)
+            fila_a.addWidget(sp_)
+            self.sp_sol.append(sp_)
+        fila_a.addStretch(1)
+        self.p["agua"].layout().insertLayout(0, fila_a)
         self.cb_rec = QComboBox()
         self.cb_rec.addItems(["Día (mes en curso)", "Semana", "Mes"])
         self.cb_rec.currentIndexChanged.connect(lambda _: self.pg_recep(self.R) if getattr(self, "R", None) else None)
@@ -1616,9 +1635,13 @@ class Ventana(QMainWindow):
         pg = self.p["agua"]
         pg.limpiar()
         dias = self.dias_vis(R)
-        gs = pg.fig.add_gridspec(2, 2)
+        gs = pg.fig.add_gridspec(3, 2)
         axs = [[pg.fig.add_subplot(gs[0, 0]), pg.fig.add_subplot(gs[0, 1])], [pg.fig.add_subplot(gs[1, 0]), pg.fig.add_subplot(gs[1, 1])]]
+        ax_sem = pg.fig.add_subplot(gs[2, :])
         if not dias or not any(r["agua_ta"] + r["agua_tb"] for r in dias):
+            pg.fig.delaxes(ax_sem)
+            if getattr(pg, "tabla2", None) is not None:
+                pg.llenar([], [], tabla=pg.tabla2)
             for a in (axs[0][0], axs[0][1], axs[1][0], axs[1][1]):
                 vacio(a, "Sin consumo de agua de mar en el Reporte Jefe de Turno" if a is axs[0][0] else "")
             pg.llenar([], [])
@@ -1669,7 +1692,79 @@ class Ventana(QMainWindow):
                       fn(K.get("agua_m3t_ta"), 3), fn(K.get("agua_m3t_tb"), 3), "", "", "", ""))
         pg.llenar(["Fecha", "Molido TA (t)", "Molido TB (t)", "Horas TA", "Horas TB", "Agua TA (m³)", "Agua TB (m³)",
                    "Agua total (m³)", "m³/t TA", "m³/t TB", "m³/h TA", "m³/h TB", "Acum. TA (m³)", "Acum. TB (m³)"], filas)
+        self._agua_semanal(R, dias, ax_sem)
         pg.dibujar()
+
+    def _agua_semanal(self, R, dias, a):
+        """Balance semanal: mar medido + agua recuperada (no-mar) con rango por % de sólidos de flotación."""
+        pg = self.p["agua"]
+        sol = tuple(sp_.value() / 100 for sp_ in self.sp_sol)
+        sem = core.balance_agua_semanal(dias, core.humedad_ponderada_lotes(getattr(R, "rec", None)), sol)
+        x = list(range(len(sem)))
+        etq = [f"{w['desde'].day:02d}-{w['desde'].month:02d}" + ("\n(parcial)" if w["parcial"] else "") for w in sem]
+        ok = [w for w in sem if not w["insuficiente"]]
+        top, hov = [], []
+        for i, w in enumerate(sem):
+            if w["insuficiente"]:
+                a.text(i, 0.02, "dato\ninsuficiente", ha="center", va="bottom", fontsize=7.5, color=INK2, transform=a.get_xaxis_transform())
+                hov.append((i, 0.0, f"Semana {fd(w['desde'])} – {fd(w['hasta'])}\ndato insuficiente ({w['turnos_op']} turnos con molino)"))
+                top.append(None)
+                continue
+            mar_t, rec = w["mar_t"], w["rec_t_med"]
+            a.bar(i, mar_t, color=BLUE, width=0.6, label="Agua de mar medida" if i == sem.index(ok[0]) else None)
+            a.bar(i, rec, bottom=mar_t if rec >= 0 else 0, color=AQUA, width=0.6,
+                  label="Recuperada media (no mar)" if i == sem.index(ok[0]) else None)
+            y = mar_t + rec if rec >= 0 else 0
+            a.errorbar(i, y, yerr=[[max(w["rec_t_med"] - w["rec_t_min"], 0)], [max(w["rec_t_max"] - w["rec_t_med"], 0)]],
+                       color=INK, capsize=4, lw=1.2, label="Rango sólidos %.0f–%.0f %%" % (sol[0] * 100, sol[-1] * 100) if i == sem.index(ok[0]) else None)
+            top.append(max(w["rec_t_max"], rec) + (mar_t if w["rec_t_max"] >= 0 else 0))
+            hov.append((i, y, f"Semana {fd(w['desde'])} – {fd(w['hasta'])}{' (parcial)' if w['parcial'] else ''}\n"
+                              f"{fn(w['t_secas'], 0)} t secas · mar {fn(w['mar'], 0)} m³ = {fn(w['mar_t'], 2)} m³/t\n"
+                              f"recuperada {fn(w['rec_min'], 0)} a {fn(w['rec_max'], 0)} m³ (media {fn(w['rec_med'], 0)})\n"
+                              f"= {fn(w['rec_t_min'], 2)} a {fn(w['rec_t_max'], 2)} m³/t"))
+        fs = [i for i, w in enumerate(sem) if w["fs"]]
+        if fs:
+            ymax = max([t for t in top if t is not None] or [1])
+            a.plot(fs, [ymax * 1.10] * len(fs), "v", color=RED, ms=8, ls="none", label="Mención F/S bomba tranque en Novedades (revisar)")
+            for i in fs:
+                txt = "\n".join(f"{f.day:02d}-{f.month:02d} {t[:110]}" for f, ts in sem[i]["fs"] for t in ts[:1])
+                hov.append((i, ymax * 1.10, f"Semana {fd(sem[i]['desde'])}: mención en Novedades, revisar\n{txt}"))
+        a.axhline(0, color=GRID, lw=1)
+        a.set_xticks(x)
+        a.set_xticklabels(etq, fontsize=7.5)
+        a.set_ylabel("m³ por t seca molida")
+        a.set_title("Balance semanal de agua: mar medido + recuperada (no mar) (m³/t seca)")
+        a.set_xlim(-0.6, max(len(sem) - 0.4, 0.6))
+        if ok:
+            a.set_ylim(top=max([t for t in top if t is not None] or [1]) * 1.5)
+            a.legend(loc="upper left", ncol=2, fontsize=7.5)
+        a.text(0.995, 1.02, "Recuperada = agua que no es mar (depósito de relaves + otras fuentes); estimación con sólidos %.0f–%.0f %%" % (sol[0] * 100, sol[-1] * 100),
+               transform=a.transAxes, ha="right", va="bottom", fontsize=7.5, color=INK2, style="italic")
+        Hover(pg.canvas, a, hov)
+        # tabla semanal
+        rng = lambda lo, hi, n: f"{fn(lo, n)} – {fn(hi, n)}" if lo is not None else "—"
+        filas = []
+        for w in sem:
+            ins = w["insuficiente"]
+            fsd = ", ".join(f"{f.day:02d}" for f, _ in w["fs"])
+            filas.append((f"{fd(w['desde'])} – {fd(w['hasta'])}" + (" (parcial)" if w["parcial"] else ""), w["dias"], w["turnos_op"],
+                          fn(w["t_secas"], 0), fn(w["mar"], 0), "—" if ins else fn(w["mar_t"], 2),
+                          "—" if ins else rng(w["req_lo"] / w["t_secas"], w["req_hi"] / w["t_secas"], 2),
+                          "—" if ins else rng(w["rec_min"], w["rec_max"], 0),
+                          "—" if ins else rng(w["rec_t_min"], w["rec_t_max"], 2),
+                          ("días " + fsd) if fsd else "—", "; ".join(w["obs"])))
+        pg.llenar(["Semana", "Días", "Turnos con molino", "t secas", "Mar (m³)", "Mar (m³/t)", "Requerida (m³/t)",
+                   "Recuperada (m³)", "Recuperada (m³/t)", "Menciones F/S (Novedades)", "Observación"], filas, tabla=pg.tabla2, estirar=True)
+        for i, w in enumerate(sem):
+            if w["fs"]:
+                it = pg.tabla2.item(i, 9)
+                if it:
+                    it.setToolTip("\n".join(f"{f:%d-%m} {t}" for f, ts in w["fs"] for t in ts))
+        for i, w in enumerate(sem):
+            if w["obs"]:
+                it = pg.tabla2.item(i, 10)
+                if it:
+                    it.setToolTip("\n".join(w["obs"]))
 
     # -- Recepción de mineral -----------------------------------------------------
     def pg_recep(self, R):
@@ -2777,6 +2872,12 @@ class Ventana(QMainWindow):
             w.append([t.horizontalHeaderItem(j).text() for j in range(t.columnCount())])
             for i in range(t.rowCount()):
                 w.append([t.item(i, j).text() for j in range(t.columnCount())])
+            t2 = getattr(self.p[pagina], "tabla2", None)
+            if pagina == "agua" and t2 is not None and t2.columnCount():
+                w2 = wb.create_sheet("Agua semanal")
+                w2.append([t2.horizontalHeaderItem(j).text() for j in range(t2.columnCount())])
+                for i in range(t2.rowCount()):
+                    w2.append([t2.item(i, j).text() if t2.item(i, j) else "" for j in range(t2.columnCount())])
         wb.save(ruta)
         if avisar:
             QMessageBox.information(self, "Exportado", f"Informe guardado en:\n{ruta}")
