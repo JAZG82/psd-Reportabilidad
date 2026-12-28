@@ -21,6 +21,7 @@ import matplotlib
 matplotlib.use("QtAgg")
 from matplotlib.figure import Figure
 from matplotlib.patches import Patch
+from matplotlib.lines import Line2D
 from matplotlib.backends.backend_qtagg import (
     FigureCanvasQTAgg as Canvas, NavigationToolbar2QT as Toolbar)
 
@@ -1798,10 +1799,26 @@ class Ventana(QMainWindow):
             v = [r[clave] for r in st]
             a1.bar(x, v, bottom=base, color=color, width=0.72, edgecolor=SURFACE, linewidth=0.8, label=nombre)
             base = [b + y for b, y in zip(base, v)]
-        a1.set_title("Stock de mineral reportado por turno (t)")
-        a1.legend(loc="upper left", ncols=2)
+        a1.set_title("Stock de mineral reportado por turno (t) y tonelaje alimentado a molienda (t/turno)")
         eje_turnos(a1, st, 3)
-        Hover(pg.canvas, a1, [(i, r["total"], f"{fd(r['fecha'])} {r['turno']}\ntotal {fn(r['total'], 0)} t\npila {fn(r['pila_mina'] + r['pila_esp'], 0)} · cancha {fn(r['cancha_mina'] + r['cancha_esp'], 0)}")
+        # molienda por turno en el mismo gráfico: eje derecho propio (el stock es ~100 veces mayor que un turno de molienda)
+        mol = {(r["fecha"], r["turno"]): r["molido"] for r in R.turnos}
+        ym = [mol.get((r["fecha"], r["turno"])) for r in st]
+        ym = [v if (v is not None and v > 0) else NAN for v in ym]
+        b1 = a1.twinx()
+        b1.grid(False)
+        b1.spines["right"].set_visible(True)
+        b1.plot(x, ym, color=YELLOW, marker="o", ms=4, mec=SURFACE, mew=1, lw=1.6, zorder=5)
+        b1.set_ylabel("Molienda (t/turno)", color=YELLOW)
+        b1.tick_params(axis="y", colors=YELLOW)
+        b1.set_ylim(0, max([v for v in ym if v == v] or [1]) * 1.25)
+        h = [Patch(color=c, label=n) for c, n in ((BLUE, "Pila molienda · mina"), (VIOLET, "Pila molienda · especial"),
+                                                  (BLUE_LIGHT, "Cancha chancado · mina"), (MAGENTA, "Cancha chancado · especial"))]
+        h.append(Line2D([0], [0], color=YELLOW, marker="o", ms=4, label="Molienda (t/turno, eje derecho)"))
+        a1.set_ylim(0, max(r["total"] for r in st) * 1.3)      # espacio para la leyenda sobre las barras
+        a1.legend(handles=h, loc="upper left", ncols=3)
+        Hover(pg.canvas, a1, [(i, r["total"], f"{fd(r['fecha'])} {r['turno']}\ntotal {fn(r['total'], 0)} t\npila {fn(r['pila_mina'] + r['pila_esp'], 0)} · cancha {fn(r['cancha_mina'] + r['cancha_esp'], 0)}"
+                                              + (f"\nmolienda {fn(ym[i], 0)} t" if ym[i] == ym[i] else ""))
                               for i, r in enumerate(st)])
         # variación del stock vs recibido − molido (orientativo)
         dias = rec["dias"]
