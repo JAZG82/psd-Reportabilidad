@@ -1259,6 +1259,35 @@ def calcular(d, plan=None):
     cu_filt = sum(l["dry"] * l["cut"] / 100.0 for l in con_ley) / 1000.0
     dry_con_ley = sum(l["dry"] for l in con_ley) / 1000.0
     R.sin_ley = sin_ley
+    # --- balance de masa POR TURNO (CuT y CuI): Cu fino filtrado del turno / Cu fino alimentado del turno.
+    # Los lotes se asignan al turno que trae el Log/Filtrado (el filtrado es por lotes y se desfasa de la molienda:
+    # dato indicativo, muy ruidoso por turno). Sin dato si no hay lotes ese turno, si algún lote del turno no tiene ley
+    # (CuT, o CuS para CuI) o si la alimentación del turno no tiene ley de cabeza. Nunca se estima.
+    agg_t = {}
+    for l in lotes:
+        z = agg_t.setdefault((l["fecha"], l["turno"]), dict(n=0, cu=0.0, cu_in=0.0, sin_cut=0, sin_cus=0))
+        z["n"] += 1
+        if l["dry"] is None or not l["cut"]:
+            z["sin_cut"] += 1
+            z["sin_cus"] += 1
+            continue
+        z["cu"] += l["dry"] * l["cut"] / 100000.0
+        i_ = insoluble(l["cut"], l["cus"])
+        if i_ is None:
+            z["sin_cus"] += 1
+        else:
+            z["cu_in"] += l["dry"] * i_ / 100000.0
+    for r in filas:
+        z = agg_t.get((r["fecha"], r["turno"]))
+        r["rec_bm"] = r["rec_in_bm"] = r["cu_filt_t"] = r["cu_in_filt_t"] = None
+        if not z or r["molido"] <= 0:
+            continue
+        if r["cab"] and not z["sin_cut"]:
+            r["cu_filt_t"] = z["cu"]
+            r["rec_bm"] = z["cu"] / (r["molido"] * r["cab"] / 100.0) * 100
+        if r["cab_in"] and not z["sin_cus"]:
+            r["cu_in_filt_t"] = z["cu_in"]
+            r["rec_in_bm"] = z["cu_in"] / (r["molido"] * r["cab_in"] / 100.0) * 100
     if sin_ley:
         t_sin = sum(l["dry"] or l["wet"] for l in sin_ley) / 1000.0
         R.issues.append(("alta", "Lotes sin ley",
@@ -1306,6 +1335,11 @@ def calcular(d, plan=None):
     K["rec_in_leyes"] = (sum(r["rec_in"] * r["molido"] for r in rec_in_ok) / sum(r["molido"] for r in rec_in_ok)
                          if rec_in_ok else None)
     K["n_rec_in"] = len(rec_in_ok)
+    # Cu soluble (CuS): mismo balance de masa y mismos turnos/lotes que el Cu insoluble (así CuT = CuS + CuI)
+    cu_s_alim = sum(r["molido"] * r["cab_cus"] / 100.0 for r in con_in)
+    cu_s_filt = sum(l["dry"] * l["cus"] / 100.0 for l in lotes_in) / 1000.0
+    K["cu_s_alim"], K["cu_s_filt"] = cu_s_alim, cu_s_filt
+    K["rec_s_bm"] = cu_s_filt / cu_s_alim * 100 if cu_s_alim else None
     K["n_cab_in"] = len(con_in)
     K["lotes_in"] = len(lotes_in)
     K["lotes_in_de"] = len(con_ley)

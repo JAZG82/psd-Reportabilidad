@@ -1468,8 +1468,6 @@ class Ventana(QMainWindow):
             ("Tiempo transcurrido del mes", f"{K['dias_transc']} de {pl['dias']} días", "", fn(t_trans, 1, " %"),
              "hasta el último día con registro"),
             ("Agua de mar consumida (m³)", fn(K.get("agua_m3"), 0), "", "", f"Reporte Jefe de Turno · {K.get('agua_dias', 0)} días con consumo"),
-            ("Agua de mar TA (m³)", fn(K.get("agua_ta"), 0), "", "", f"{fn(K.get('agua_m3t_ta'), 3)} m³/t molida TA"),
-            ("Agua de mar TB (m³)", fn(K.get("agua_tb"), 0), "", "", f"{fn(K.get('agua_m3t_tb'), 3)} m³/t molida TB"),
             ("Agua de mar (m³/t molida)", fn(K.get("agua_m3t"), 3), "", "", "consumo / molido de los días con consumo"),
             ("Molienda (t)", fn(K["molido"], 0), fn(pl["molienda"], 0), fn(av(K["molido"], pl["molienda"]), 1, " %"),
              f"{K['n_turnos_molino']} turnos con molino operando"),
@@ -1487,22 +1485,22 @@ class Ventana(QMainWindow):
              f"{K['lotes_bajo_obj']} de {K['lotes_con_ley']} lotes bajo el objetivo"),
             ("Cu fino filtrado (t)", fn(K["cu_filt"], 1), fn(K["cu_plan"], 1), fn(av(K["cu_filt"], K["cu_plan"]), 1, " %"),
              f"solo lotes con ley; {fn(K['dry_sin_ley'], 1)} t secas sin ley"),
-            ("Recuperación balance de masa (%)", fn(K["rec_bm"], 1), fn(pl["rec"], 1),
+            ("Rec CuT balance de masa (%)", fn(K["rec_bm"], 1), fn(pl["rec"], 1),
              (("+" if K["rec_bm"] - pl["rec"] >= 0 else "") + fn(K["rec_bm"] - pl["rec"], 1, " pp")) if K["rec_bm"] else "",
              "acumulado del periodo; sesgo a la baja por lotes sin ley"),
-            ("Recuperación por leyes (%)", fn(K["rec_leyes"], 1), fn(pl["rec"], 1),
+            ("Rec CuT por leyes (%)", fn(K["rec_leyes"], 1), fn(pl["rec"], 1),
              (("+" if K["rec_leyes"] - pl["rec"] >= 0 else "") + fn(K["rec_leyes"] - pl["rec"], 1, " pp")) if K["rec_leyes"] else "",
              f"dos productos, ponderada por molido, {K['n_rec']} turnos"),
             ("Ley cabeza Cu insoluble (%)", fn(K["cab_in"], 3), "", "",
-             f"CuT − CuS, ponderada por molido; {K['n_cab_in']} turnos con CuS"),
+             f"CuT − CuS del Log, ponderada por molido; {K['n_cab_in']} turnos con CuS"),
             ("Ley concentrado filtrado Cu insoluble (%)", fn(K["conc_in"], 2), "", "",
              f"CuT − CuS; {K['lotes_in']} de {K['lotes_in_de']} lotes con CuS"),
-            ("Cu insoluble alimentado (t)", fn(K["cu_in_alim"], 1), "", "", "solo turnos con CuT y CuS en cabeza"),
-            ("Cu insoluble filtrado (t)", fn(K["cu_in_filt"], 1), "", "", "solo lotes con CuT y CuS"),
-            ("Recuperación Cu insoluble, balance de masa (%)", fn(K["rec_in_bm"], 1), core.texto_plan_in(pl),
+            ("Rec CuS balance de masa (%)", fn(K["rec_s_bm"], 1), "", "",
+             "Cu soluble filtrado / alimentado (CuS del Log), acumulado; mismos turnos y lotes que CuI"),
+            ("Rec CuI balance de masa (%)", fn(K["rec_in_bm"], 1), core.texto_plan_in(pl),
              core.evaluar_plan_in(K["rec_in_bm"], pl),
              "Cu insoluble filtrado / alimentado, acumulado; sesgo a la baja por lotes sin ley"),
-            ("Recuperación Cu insoluble, por leyes (%)", fn(K["rec_in_leyes"], 1), core.texto_plan_in(pl),
+            ("Rec CuI por leyes (%)", fn(K["rec_in_leyes"], 1), core.texto_plan_in(pl),
              core.evaluar_plan_in(K["rec_in_leyes"], pl),
              f"dos productos con CuT − CuS, {K['n_rec_in']} turnos"),
         ]
@@ -1513,14 +1511,14 @@ class Ventana(QMainWindow):
             ("RECEPCIÓN DE MINERAL", ("Mineral recibido de productores (t húmedas)", "Mineral especial recibido (t húmedas)",
                                       "Ley CuT del mineral recibido (%)")),
             ("ALIMENTACIÓN A PLANTA", ("Molienda (t)", "Horas molino (h)", "Rate molino (t/h)",
-                                       "Agua de mar consumida (m³)", "Agua de mar TA (m³)", "Agua de mar TB (m³)",
+                                       "Agua de mar consumida (m³)",
                                        "Agua de mar (m³/t molida)", "Ley cabeza CuT (%)", "Ley cabeza CuS (%)",
-                                       "Ley cabeza Cu insoluble (%)", "Cu fino alimentado (t)", "Cu insoluble alimentado (t)")),
-            ("RECUPERACIONES", ("Recuperación balance de masa (%)", "Recuperación por leyes (%)",
-                                "Recuperación Cu insoluble, balance de masa (%)", "Recuperación Cu insoluble, por leyes (%)")),
+                                       "Ley cabeza Cu insoluble (%)", "Cu fino alimentado (t)")),
+            ("RECUPERACIONES", ("Rec CuT balance de masa (%)", "Rec CuI balance de masa (%)", "Rec CuS balance de masa (%)",
+                                "Rec CuT por leyes (%)", "Rec CuI por leyes (%)")),
             ("CONCENTRADO", ("Concentrado filtrado seco (DMT)", "Concentrado filtrado húmedo (t)",
                              "Ley concentrado filtrado CuT (%)", "Ley concentrado filtrado Cu insoluble (%)",
-                             "Cu fino filtrado (t)", "Cu insoluble filtrado (t)")),
+                             "Cu fino filtrado (t)")),
         )
         por_rotulo = {f[0]: f for f in filas}
         ordenadas, colores_r, usados = [], [], set()
@@ -1879,10 +1877,12 @@ class Ventana(QMainWindow):
         pg = self.p["acopio"]
         pg.limpiar()
         rec = getattr(R, "rec", {"hay": False})
-        a1, a2 = pg.fig.subplots(2, 1)
+        a1, ac_, am_, a2 = pg.fig.subplots(4, 1)
         st = rec.get("stock") or []
         if not st:
             vacio(a1, "Sin stock reportado: cargue el Reporte de Jefe de Turno")
+            vacio(ac_, "")
+            vacio(am_, "")
             vacio(a2, "")
             pg.llenar([], [])
             pg.dibujar()
@@ -1915,6 +1915,35 @@ class Ventana(QMainWindow):
         Hover(pg.canvas, a1, [(i, r["total"], f"{fd(r['fecha'])} {r['turno']}\ntotal {fn(r['total'], 0)} t\npila {fn(r['pila_mina'] + r['pila_esp'], 0)} · cancha {fn(r['cancha_mina'] + r['cancha_esp'], 0)}"
                                               + (f"\nmolienda {fn(ym[i], 0)} t" if ym[i] == ym[i] else ""))
                               for i, r in enumerate(st)])
+        # stock de chancado (cancha mina + especial) y de molienda (pila mina + especial), por turno
+        for a_, tit, parte in ((ac_, "Stock de chancado por turno (t): cancha mina + especial", (("cancha_mina", "Cancha chancado · mina", BLUE_LIGHT), ("cancha_esp", "Cancha chancado · especial", MAGENTA))),
+                               (am_, "Stock de molienda por turno (t): pila mina + especial · molienda alimentada (t/turno, eje derecho)", (("pila_mina", "Pila molienda · mina", BLUE), ("pila_esp", "Pila molienda · especial", VIOLET)))):
+            bs = [0.0] * len(st)
+            for clave, nombre, color in parte:
+                v = [r[clave] for r in st]
+                a_.bar(x, v, bottom=bs, color=color, width=0.72, edgecolor=SURFACE, linewidth=0.8, label=nombre)
+                bs = [b + y for b, y in zip(bs, v)]
+            a_.set_title(tit)
+            eje_turnos(a_, st, 3)
+            a_.set_ylim(0, max(bs) * 1.3 if max(bs) > 0 else 1)
+            hv = []
+            for i, r in enumerate(st):
+                tx = f"{fd(r['fecha'])} {r['turno']}\ntotal {fn(bs[i], 0)} t" + "".join(f"\n{n} {fn(r[c], 0)} t" for c, n, _ in parte)
+                if a_ is am_ and ym[i] == ym[i]:
+                    tx += f"\nmolienda alimentada {fn(ym[i], 0)} t"
+                hv.append((i, bs[i], tx))
+            Hover(pg.canvas, a_, hv)
+            hh = [Patch(color=c, label=n) for _, n, c in parte]
+            if a_ is am_:
+                b2 = a_.twinx()
+                b2.grid(False)
+                b2.spines["right"].set_visible(True)
+                b2.plot(x, ym, color=YELLOW, marker="o", ms=4, mec=SURFACE, mew=1, lw=1.6, zorder=5)
+                b2.set_ylabel("Molienda (t/turno)", color=YELLOW)
+                b2.tick_params(axis="y", colors=YELLOW)
+                b2.set_ylim(0, max([v for v in ym if v == v] or [1]) * 1.25)
+                hh.append(Line2D([0], [0], color=YELLOW, marker="o", ms=4, label="Molienda (t/turno, eje derecho)"))
+            a_.legend(handles=hh, loc="upper left", ncols=3)
         # variación del stock vs recibido − molido (orientativo)
         dias = rec["dias"]
         por_dia = {}
@@ -1987,7 +2016,7 @@ class Ventana(QMainWindow):
         pg = self.p["rec"]
         pg.limpiar()
         tv, dias = self.turnos_vis(R), self.dias_vis(R)
-        a1, a2 = pg.fig.subplots(2, 1)
+        a1, a2, a3 = pg.fig.subplots(3, 1)
         ys1 = con_huecos(tv, "rec")
         if any(v == v for v in ys1):
             a1.plot(range(len(tv)), ys1, color=C_REC, marker="o", ms=4.5, mec=SURFACE, mew=1, lw=1.4)
@@ -2021,6 +2050,19 @@ class Ventana(QMainWindow):
         else:
             vacio(a2)
         a2.set_title("Recuperación acumulada, balance de masa (%)  ·  Cu total y Cu insoluble (CuT − CuS)")
+        # balance de masa por turno: Cu fino filtrado del turno / Cu fino alimentado del turno (indicativo: el filtrado se desfasa de la molienda)
+        yt, yi = con_huecos(tv, "rec_bm"), con_huecos(tv, "rec_in_bm")
+        if any(v == v for v in yt) or any(v == v for v in yi):
+            xs = range(len(tv))
+            a3.plot(xs, yt, color=C_REC, marker="o", ms=4.5, mec=SURFACE, mew=1, lw=1.2, label="Cu total (CuT)")
+            a3.plot(xs, yi, color=ORANGE, marker="s", ms=4, mec=SURFACE, mew=1, lw=1.2, ls=(0, (4, 2)), label="Cu insoluble (CuI)")
+            a3.legend(loc="upper left", ncols=2)
+            Hover(pg.canvas, a3, [(i, v, f"{fd(tv[i]['fecha'])} {tv[i]['turno']}\nCuT balance de masa {fn(v, 1)} %") for i, v in enumerate(yt) if v == v])
+            Hover(pg.canvas, a3, [(i, v, f"{fd(tv[i]['fecha'])} {tv[i]['turno']}\nCuI balance de masa {fn(v, 1)} %") for i, v in enumerate(yi) if v == v])
+            eje_turnos(a3, tv)
+        else:
+            vacio(a3, "Sin turnos con lotes filtrados y leyes del Log")
+        a3.set_title("Recuperación por balance de masa, por turno (%) · indicativa: Cu filtrado del turno / Cu alimentado del turno")
         filas = []
         for r in filas_con_datos(tv, ("cab", "conc", "rel")):
             rr = r["rec"]
@@ -2029,9 +2071,12 @@ class Ventana(QMainWindow):
                 nota = "relave anómalo"
             filas.append((fd(r["fecha"]), r["turno"], fn(r["molido"], 0), fn(r["cab"], 2), fn(r["conc"], 2),
                           fn(r["rel"], 2), fn(rr, 1) if rr else nota,
-                          fn(r["cab_in"], 2), fn(r["conc_in"], 2), fn(r["rel_in"], 2), fn(r["rec_in"], 1)))
+                          fn(r["cab_in"], 2), fn(r["conc_in"], 2), fn(r["rel_in"], 2), fn(r["rec_in"], 1),
+                          fn(r["rec_bm"], 1) if r["rec_bm"] is not None else "sin dato",
+                          fn(r["rec_in_bm"], 1) if r["rec_in_bm"] is not None else "sin dato"))
         pg.llenar(["Fecha", "Turno", "Molido (t)", "Cabeza %", "Conc. flotación %", "Relave %", "Rec. leyes %",
-                   "Cabeza CuIn %", "Conc. flotación CuIn %", "Relave CuIn %", "Rec. CuIn leyes %"], filas)
+                   "Cabeza CuIn %", "Conc. flotación CuIn %", "Relave CuIn %", "Rec. CuIn leyes %",
+                   "Rec. CuT balance masa %", "Rec. CuI balance masa %"], filas)
         pg.dibujar()
 
     # -- Filtrado ---------------------------------------------------------------
@@ -2593,6 +2638,7 @@ class Ventana(QMainWindow):
         if not self.R:
             QMessageBox.information(self, "Resumen PDF", "Cargue primero los datos del mes.")
             return
+        import json
         from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem, QDialogButtonBox
         self.pg_comp()
         nombres = {id(v): k for k, v in self.p.items()}
@@ -2663,7 +2709,49 @@ class Ventana(QMainWindow):
         fila.addWidget(b1)
         fila.addWidget(b2)
         fila.addStretch(1)
+        b3, b4 = QPushButton("Guardar como preferida"), QPushButton("Cargar preferida")
+        b3.setToolTip("Guarda lo que está marcado (por nombre de pestaña, gráfico, tabla e indicador) para la próxima vez")
+        b4.setToolTip("Vuelve a marcar la selección guardada como preferida")
+        fila.addWidget(b3)
+        fila.addWidget(b4)
         lay.addLayout(fila)
+
+        def hojas(it=None):
+            """Ítems sin hijos (lo elegible de verdad) con su identificador estable: nombres, no posiciones."""
+            res = []
+            def rec_(x, ruta):
+                if x.childCount() == 0:
+                    res.append((ruta, x))
+                for q in range(x.childCount()):
+                    c = x.child(q)
+                    rec_(c, ruta + "/" + c.text(0))
+            for j in range(arbol.topLevelItemCount()):
+                r_ = arbol.topLevelItem(j)
+                rec_(r_, str(r_.data(0, Qt.UserRole)))
+            return res
+
+        def guardar_pref():
+            marcadas = [ruta for ruta, it in hojas() if it.checkState(0) == Qt.Checked]
+            self._c().setValue("pdf_preferida", json.dumps(marcadas, ensure_ascii=False))
+            QMessageBox.information(dlg, "Preferida", f"Selección guardada como preferida ({len(marcadas)} elementos).")
+
+        def cargar_pref(avisar=True):
+            crudo = self._c().value("pdf_preferida", "")
+            try:
+                guardadas = set(json.loads(crudo)) if crudo else None
+            except Exception:
+                guardadas = None
+            if guardadas is None:
+                if avisar:
+                    QMessageBox.information(dlg, "Preferida", "Todavía no hay una selección preferida guardada.")
+                return False
+            for ruta, it in hojas():
+                it.setCheckState(0, Qt.Checked if ruta in guardadas else Qt.Unchecked)
+            return True
+        b3.clicked.connect(guardar_pref)
+        b4.clicked.connect(lambda: cargar_pref(True))
+        if cargar_pref(False):
+            lay.insertWidget(1, QLabel("Se cargó la selección preferida (puede cambiarla; «Marcar todo» / «Desmarcar todo» la reemplazan)."))
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Generar PDF…")
         bb.accepted.connect(dlg.accept)
