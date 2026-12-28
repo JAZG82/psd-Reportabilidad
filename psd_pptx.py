@@ -414,15 +414,15 @@ def generar(R, ruta, etiqueta_mes=None):
     sl = _diapo(prs, "Detenciones Molienda")
     det = R.det
     tot_h = sum(e["horas"] for e in det)
-    filas = [(_fd(e["fecha"]), e["turno"], e["ini"], e["fin"], _fn(e["horas"], 2), e["causa"], e["detalle"]) for e in det]
+    filas = [(_fd(e["fecha"]), e["turno"], e["ini"], e["fin"], _fn(e["horas"], 2), f'{e["causa"]} · {e.get("subcausa", "")}', e["detalle"]) for e in det]
     maxf = 16
     resto = max(len(filas) - maxf, 0)
     filas = filas[:maxf]
     if resto:
         filas.append(("…", "", "", "", "", "", f"{resto} eventos más (no caben en la lámina)"))
     filas.append(("TOTAL MOLIENDA", "", "", "", _fn(tot_h, 2), "", ""))
-    _tabla(sl, 500000, 1150000, 11200000, [0.9, 0.5, 0.6, 0.6, 0.8, 1.1, 6.2],
-           ["Fecha", "Turno", "Inicio", "Fin", "Duración [h]", "Causa", "Detalle"], filas,
+    _tabla(sl, 500000, 1150000, 11200000, [0.9, 0.5, 0.6, 0.6, 0.8, 2.2, 5.1],
+           ["Fecha", "Turno", "Inicio", "Fin", "Duración [h]", "Causa · subcausa", "Detalle"], filas,
            titulo=f"DETENCIONES DE MOLIENDA · {len(det)} eventos ≥ 1 h", tam=7, alto=262000,
            alinea=["c", "c", "c", "c", "c", "l", "l"], titulo_color="FFFFFF", titulo_fondo=ROJO)
 

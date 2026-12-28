@@ -545,12 +545,16 @@ def _es_num(v):
     return s.isdigit()
 
 
-CAB_DET = ["Área", "Fecha", "Turno", "Inicio", "Fin", "Duración (h)", "Horas contadas (h)", "Causa", "Coincidencia", "Detalle"]
+CAB_DET = ["Área", "Fecha", "Turno", "Inicio", "Fin", "Duración (h)", "Horas contadas (h)", "Causa", "Subcausa", "Coincidencia", "Detalle"]
 
 
 def _fila_det(e):
     co = f"{fn(e['coincide'], 2)} h ya contadas en molienda" if e["coincide"] > 0.005 else ""
-    return (e["area"], fd(e["fecha"]), e["turno"], e["ini"], e["fin"], fn(e["horas"], 2), fn(e["horas_cont"], 2), e["causa"], co, e["detalle"])
+    return (e["area"], fd(e["fecha"]), e["turno"], e["ini"], e["fin"], fn(e["horas"], 2), fn(e["horas_cont"], 2), e["causa"], e.get("subcausa", ""), co, e["detalle"])
+
+
+COLOR_CAUSA = {"Mecánica": ORANGE, "Eléctrica": YELLOW, "Operacional": BLUE, "Detención programada": "#8a8a85",
+               "Ambiental": AQUA, "Suministro / Logística": "#8e6bd1", "Otros": "#c9c8c2"}
 
 
 def vacio(ax, msg="Sin datos cargados para este gráfico"):
@@ -747,7 +751,7 @@ class Ventana(QMainWindow):
                 ("filt", "Filtrado", {"alto_fig": 8.4}), ("p80", "P80", {"alto_fig": 6.2}),
                 ("reac", "Reactivos", {"alto_fig": 10.0}),
                 ("det", "Detenciones", {"con_fig": False, "estirar_ultima": True}),
-                ("par", "Pareto detenciones", {"alto_fig": 5.0, "reparto": (4, 2, 3), "estirar_ultima": True}),
+                ("par", "Pareto detenciones", {"alto_fig": 8.6, "reparto": (4, 2, 3), "estirar_ultima": True}),
                 ("conc", "Conciliación", {"con_fig": False, "estirar_ultima": True}),
                 ("comp", "Comparación de meses", {"alto_fig": 6.4, "reparto": (3, 2)})):
             pg = Pagina(**kw)
@@ -2032,7 +2036,7 @@ class Ventana(QMainWindow):
             filas.append(_fila_det(e))
             colores.append("#fff3cf" if e["horas"] >= 8 else None)
         if ev:
-            filas.append(("TOTAL", "", "", "", "", fn(sum(e["horas"] for e in ev), 2), fn(sum(e["horas_cont"] for e in ev), 2), "", "",
+            filas.append(("TOTAL", "", "", "", "", fn(sum(e["horas"] for e in ev), 2), fn(sum(e["horas_cont"] for e in ev), 2), "", "", "",
                           f"{len(ev)} evento(s)"))
             colores.append(None)
         pg.llenar(CAB_DET, filas, colores)
@@ -2041,18 +2045,22 @@ class Ventana(QMainWindow):
         pg = self.p["par"]
         pg.limpiar()
         ev = self._eventos_det(R, "par")
-        ax = pg.fig.subplots(1, 1)
-        causas = {}
+        ax, ax_s = pg.fig.subplots(2, 1, gridspec_kw={"height_ratios": [1, 1]})
+        causas, subs = {}, {}
         for e in ev:
             if e["horas_cont"] <= 0:
                 continue                      # evento ya contado por molienda
             z = causas.setdefault(e["causa"], dict(Molienda=0.0, Flotación=0.0, n=0))
             z[e["area"]] += e["horas_cont"]
             z["n"] += 1
+            zs = subs.setdefault((e["causa"], e.get("subcausa") or "Sin subcausa"), dict(h=0.0, n=0))
+            zs["h"] += e["horas_cont"]
+            zs["n"] += 1
         orden = sorted(causas, key=lambda c: -(causas[c]["Molienda"] + causas[c]["Flotación"]))
         tot = sum(causas[c]["Molienda"] + causas[c]["Flotación"] for c in orden)
         if not orden:
             vacio(ax, "Sin detenciones con este filtro")
+            vacio(ax_s, "")
             pg.llenar([], [])
             pg.llenar([], [], tabla=pg.tabla2)
             pg.dibujar()
@@ -2082,6 +2090,23 @@ class Ventana(QMainWindow):
         Hover(pg.canvas, ax, [(i, hm[i] + hf[i], f"{c}\n{fn(hm[i] + hf[i], 2)} h · {causas[c]['n']} evento(s)\n"
                                                 f"Molienda {fn(hm[i], 2)} h · Flotación {fn(hf[i], 2)} h\nacumulado {fn(acum[i], 1)} %")
                               for i, c in enumerate(orden)])
+        # segundo nivel: subcausas (barras verticales por horas, color de su causa; hover por barra)
+        lst = sorted(subs.items(), key=lambda kv: -kv[1]["h"])
+        top = lst[:14]
+        xs = list(range(len(top)))
+        ax_s.bar(xs, [v["h"] for _, v in top], color=[COLOR_CAUSA.get(k[0], INK2) for k, _ in top], width=0.6)
+        for i, (k, v) in enumerate(top):
+            ax_s.text(i, v["h"], fn(v["h"], 1), ha="center", va="bottom", fontsize=8, color=INK)
+        ax_s.set_xticks(xs)
+        import textwrap
+        ax_s.set_xticklabels(["\n".join(textwrap.wrap(k[1], 15)) for k, _ in top], fontsize=7.5)
+        ax_s.set_ylabel("Horas")
+        ax_s.set_ylim(0, max(v["h"] for _, v in top) * 1.18)
+        ax_s.set_title("Subcausas (color = causa)" + (f" · {len(top)} mayores de {len(lst)}" if len(lst) > len(top) else ""))
+        from matplotlib.patches import Patch
+        ax_s.legend(handles=[Patch(color=COLOR_CAUSA.get(c, INK2), label=c) for c in orden], loc="upper right", fontsize=8)
+        Hover(pg.canvas, ax_s, [(i, v["h"], f"{k[0]} · {k[1]}\n{fn(v['h'], 2)} h · {v['n']} evento(s)\n{fn(v['h'] / tot * 100, 1)} % del total")
+                                for i, (k, v) in enumerate(top)])
         filas, a_ = [], 0.0
         for c in orden:
             z = causas[c]
@@ -2089,8 +2114,10 @@ class Ventana(QMainWindow):
             a_ += h_
             filas.append((c, fn(h_, 2), fn(z["Molienda"], 2), fn(z["Flotación"], 2), str(z["n"]),
                           fn(h_ / tot * 100, 1, " %"), fn(a_ / tot * 100, 1, " %")))
+            for (cc, sc), v in sorted((kv for kv in subs.items() if kv[0][0] == c), key=lambda kv: -kv[1]["h"]):
+                filas.append(("      ↳ " + sc, fn(v["h"], 2), "", "", str(v["n"]), fn(v["h"] / tot * 100, 1, " %"), ""))
         filas.append(("TOTAL", fn(tot, 2), fn(sum(hm), 2), fn(sum(hf), 2), str(sum(causas[c]["n"] for c in orden)), "100,0 %", ""))
-        pg.llenar(["Causa", "Horas", "Horas molienda", "Horas flotación", "N° eventos", "% horas", "% acumulado"], filas, estirar=False)
+        pg.llenar(["Causa / subcausa", "Horas", "Horas molienda", "Horas flotación", "N° eventos", "% horas", "% acumulado"], filas, estirar=False)
         pg.llenar(CAB_DET, [_fila_det(e) for e in ev], tabla=pg.tabla2)
         pg.dibujar()
 

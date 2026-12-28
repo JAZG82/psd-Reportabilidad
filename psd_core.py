@@ -180,6 +180,121 @@ def g_por_ton(r, clave):
     return v * REAC_G_POR_CC[clave][0] * 60.0 * h / t
 
 
+# ---- Clasificación de detenciones: causa y subcausa por palabras clave del «Detalle» ----
+CAUSAS_DET = ("Mecánica", "Eléctrica", "Operacional", "Detención programada", "Ambiental", "Suministro / Logística", "Otros")
+
+def _norm_det(txt):
+    t = unicodedata.normalize("NFD", str(txt or "").lower())
+    return " ".join("".join(c for c in t if unicodedata.category(c) != "Mn").split())
+
+# Dentro de cada causa se toma la primera subcausa que coincida (más específica primero). (G) = genérica, validar.
+REGLAS_DET = {
+ "Ambiental": [
+  ("Tormenta eléctrica", [r"tormenta electric\w*", r"relampag\w*", r"\brayos?\b", r"descarga atmosferic\w*"]),
+  ("Lluvia",             [r"lluv\w*", r"llovizn\w*", r"lluvisn\w*", r"\bchubasco"]),
+  ("Viento / camanchaca (G)", [r"\bviento", r"camanchaca", r"neblina", r"temporal\b", r"marejada"]),
+ ],
+ "Detención programada": [
+  ("Parada de planta",   [r"parada de planta", r"parada programad\w*", r"preparacion para parada"]),
+  ("Mantención programada", [r"programad\w*"]),
+  ("Mantención de equipos de planta", [r"mantenimiento equipos", r"mantencion equipos"]),
+ ],
+ "Suministro / Logística": [
+  ("Combustible / petróleo", [r"suministro (de )?(petroleo|combustible|diesel)", r"(petroleo|combustible|diesel)\b.*(suministro|falta|camion)", r"falta de (petroleo|combustible|diesel)", r"contingencia suministro"]),
+  ("Insumos (reactivos, cal, bolas) (G)", [r"(suministro|falta|quiebre de stock) (de )?(reactivo|cal|bolas|insumo)\w*"]),
+  ("Agua (G)", [r"(suministro|falta|corte) (de )?agua"]),
+ ],
+ "Eléctrica": [
+  ("Generadores",        [r"generador\w*", r"\bgrupo electrogeno"]),
+  ("Partidores",         [r"partidor\w*", r"arrancador\w*", r"soft ?starter"]),
+  ("VDF / variador de frecuencia", [r"\bvdf\b", r"\bvfd\b", r"variador\w*"]),
+  ("Iluminación",        [r"iluminacion", r"alumbrado", r"\bfocos?\b", r"torre de luz"]),
+  ("Corto circuito",     [r"corto ?circuito"]),
+  ("Contactor",          [r"contactor\w*", r"contractor\w*"]),
+  ("Corte de energía / apagón", [r"corte de (energia|luz|poder|suministro electrico)", r"apagon", r"black ?out", r"falla de red", r"sin energia"]),
+  ("Sistema de control / programación (PLC)", [r"sistema de control", r"\bplc\b", r"programacion", r"protecc\w*", r"\bdisparo", r"tablero\w*", r"interruptor\w*", r"\bbreaker"]),
+  ("Motor eléctrico",    [r"motor electric\w*", r"falla de motor", r"\bmotor\b", r"energizacion"]),
+ ],
+ "Mecánica": [
+  ("Corte de perno",     [r"perno\w*"]),
+  ("Levantador / revestimiento de molino", [r"levantador\w*", r"lifter\w*", r"coraza", r"revestimiento (de )?(molino|casco|mol)", r"revestimiento\b(?!.*\bb(om)?ba)", r"liner\w*"]),
+  ("Fuga de bomba",      [r"fuga\w* (de |en )?bomba", r"fuga\w* (de |en )?bba"]),
+  ("Ajuste de sello / empaquetadura", [r"ajuste de sello", r"\bsello\w*", r"empaquetadura\w*", r"prensa ?estopa"]),
+  ("Fuga de aceite",     [r"fuga\w* (de )?aceite", r"derrame de aceite"]),
+  ("Relleno de aceite / lubricación", [r"relleno de aceite", r"relleno aceite", r"bajo aceite", r"\baceite\b", r"lubric\w*", r"\bengrase\w*"]),
+  ("Falla de bomba (impulsor/succión/embanque)", [r"\bbomba\b", r"\bbba\b", r"bombas", r"impulsor\w*", r"succion", r"embanca\w*"]),
+  ("Rodamiento / descanso", [r"rodamiento\w*", r"descanso\w*", r"cojinete\w*"]),
+  ("Correa / polea / transmisión", [r"\bcorreas? de transmision", r"centrar correa", r"\bpolea\w*", r"\bcorreas?\b", r"\brodillo\w*"]),
+  ("Fuga / acople / línea / ducto", [r"\bfuga\w*", r"acople\w*", r"\blinea de alimentacion", r"\bducto\w*", r"\bcodo\b", r"\bvalvula\w*", r"\bcilindro", r"\brotura\b"]),
+  ("Puesta en marcha / reposición", [r"puesta en (marcha|operacion)", r"reposicion", r"\binstalacion"]),
+ ],
+ "Operacional": [
+  ("Muestreo / control de correa", [r"muestr\w*", r"metro de correa", r"toma de metro", r"peso (de )?correa"]),
+  ("Embanque / atollo", [r"embanque", r"atoll?o", r"atoche", r"\batasco"]),
+  ("Sin alimentación / falta de mineral", [r"sin stock", r"falta de mineral", r"sin mineral", r"sin alimentacion"]),
+  ("Exceso de carga / aseo", [r"exceso de carga", r"\baseo\b"]),
+  ("Ajuste de tonelaje / control", [r"ajuste de tonelaje", r"tonelaje"]),
+  ("Compresor de aire (sin detalle)", [r"compresor\w*"]),
+ ],
+}
+# Subcausas mecánicas/eléctricas demasiado genéricas para imponerse a una etiqueta «Operacional» declarada.
+SIN_PRIORIDAD = {"Motor eléctrico", "Correa / polea / transmisión", "Fuga / acople / línea / ducto", "Puesta en marcha / reposición",
+                 "Falla de bomba (impulsor/succión/embanque)"}
+ETIQUETAS_DET = (("Mecánica", r"mecanic\w*"), ("Eléctrica", r"electric\w*"), ("Operacional", r"operacional|opoeracional|\boperacion\b"))
+ORDEN_SIN_ETIQUETA = ("Eléctrica", "Operacional", "Mecánica", "Otros")
+_MUESTREO = re.compile(r"muestr\w*|metro de correa|toma de metro|peso (de )?correa")
+_COMP_MEC = re.compile(r"aceite|correa|rodamiento")
+_COMP_ELEC = re.compile(r"motor|programacion|\bplc\b|variador|\bvdf\b")
+_COMP_DET = {c: [(s, [re.compile(k) for k in ks]) for s, ks in lst] for c, lst in REGLAS_DET.items()}
+
+def _sub_det(causa, t, prioritaria=False):
+    for s, kws in _COMP_DET[causa]:
+        if prioritaria and s in SIN_PRIORIDAD:
+            continue
+        if any(k.search(t) for k in kws):
+            return s
+    return None
+
+def clasificar_detalle(texto):
+    """-> (causa, subcausa) del «Detalle» de una detención. Prioridad:
+    1 Ambiental (gana a todo) · 2 Muestreo/metro de correa = Operacional (aunque diga «programada») · 3 Programada ·
+    4 Suministro/Logística · 5 compresor según «apellido» · 6 subcausa mecánica/eléctrica específica gana a la etiqueta
+    «Operacional» declarada · 7 etiqueta declarada (la primera del texto) · 8 sin etiqueta: Eléctrica, Operacional, Mecánica, Otros."""
+    t = _norm_det(texto)
+    if not t:
+        return ("Otros", "Sin detalle")
+    s = _sub_det("Ambiental", t)
+    if s:
+        return ("Ambiental", s)
+    if _MUESTREO.search(t):
+        return ("Operacional", "Muestreo / control de correa")
+    for causa in ("Detención programada", "Suministro / Logística"):
+        s = _sub_det(causa, t)
+        if s:
+            return (causa, s)
+    pos = [(m.start(), c) for c, p in ETIQUETAS_DET for m in [re.search(p, t)] if m]
+    etiqueta = min(pos)[1] if pos else None
+    if etiqueta in (None, "Operacional"):
+        if "compresor" in t:
+            if _COMP_MEC.search(t):
+                return ("Mecánica", _sub_det("Mecánica", t) or "Compresor de aire (mecánico)")
+            if _COMP_ELEC.search(t):
+                return ("Eléctrica", _sub_det("Eléctrica", t) or "Compresor de aire (eléctrico)")
+            return ("Operacional", "Compresor de aire (sin detalle)")
+        for causa in ("Eléctrica", "Mecánica"):
+            s = _sub_det(causa, t, prioritaria=True)
+            if s:
+                return (causa, s)
+    if etiqueta:
+        return (etiqueta, _sub_det(etiqueta, t) or "General / sin detalle")
+    for causa in ORDEN_SIN_ETIQUETA:
+        s = _sub_det(causa, t) if causa != "Otros" else None
+        if s:
+            return (causa, s)
+    return ("Otros", "Sin clasificar")
+
+
+
 class Datos:
     def __init__(self):
         self.turnos = defaultdict(dict)   # (fecha, 'TA'|'TB') -> campos
@@ -310,7 +425,8 @@ class Datos:
             dia["chanc_h_ta"] = num(ws.cell(r, 5).value) or 0.0
             dia["chanc_h_tb"] = num(ws.cell(r, 6).value) or 0.0
 
-    CAUSAS = ("Mecánica", "Eléctrica", "Operacional", "Detención programada", "Otros")
+    CAUSAS = CAUSAS_DET
+    clasificar = staticmethod(lambda txt: clasificar_detalle(txt))
 
     @staticmethod
     def causa_detencion(txt):
@@ -1122,8 +1238,9 @@ def calcular(d, plan=None):
     for (f, t), x in sorted(d.turnos.items()):
         if d.mes is not None and _ym(f) != d.mes:
             continue
-        for ini, fin, h, det, causa in x.get("det_mol", []):
-            ev.append(dict(fecha=f, turno=t, ini=ini, fin=fin, horas=h, detalle=det, causa=causa))
+        for ini, fin, h, det, _causa_guardada in x.get("det_mol", []):
+            c_, sc_ = clasificar_detalle(det)       # causa/subcausa se recalculan del Detalle (la causa guardada se ignora)
+            ev.append(dict(fecha=f, turno=t, ini=ini, fin=fin, horas=h, detalle=det, causa=c_, subcausa=sc_))
     R.det_todas = ev
     R.det = [e for e in ev if e["horas"] >= 1.0]
     # todas las detenciones de molienda y flotación (para las pestañas Detenciones y Pareto)
@@ -1131,8 +1248,9 @@ def calcular(d, plan=None):
     for (f, t), x in sorted(d.turnos.items()):
         if d.mes is not None and _ym(f) != d.mes:
             continue
-        for ini, fin, h, det, causa in x.get("det_flo", []):
-            R.eventos.append(dict(fecha=f, turno=t, ini=ini, fin=fin, horas=h, detalle=det, causa=causa, area="Flotación"))
+        for ini, fin, h, det, _causa_guardada in x.get("det_flo", []):
+            c_, sc_ = clasificar_detalle(det)
+            R.eventos.append(dict(fecha=f, turno=t, ini=ini, fin=fin, horas=h, detalle=det, causa=c_, subcausa=sc_, area="Flotación"))
     R.eventos.sort(key=lambda e: (e["fecha"], e["turno"], e["ini"]))
     contar_horas_unicas(R.eventos)
     par = {c: dict(causa=c, horas=0.0, n=0) for c in Datos.CAUSAS}
