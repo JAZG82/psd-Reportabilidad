@@ -10,7 +10,7 @@ import sys
 import datetime as dt
 
 from PySide6.QtCore import Qt, QTimer, QSettings, QUrl, QDate, QThread, Signal, QEventLoop
-from PySide6.QtGui import QColor, QFont, QDesktopServices, QAction
+from PySide6.QtGui import QColor, QFont, QDesktopServices, QAction, QActionGroup
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QComboBox,
     QPushButton, QLabel, QFileDialog, QTableWidget, QTableWidgetItem,
@@ -26,6 +26,7 @@ from matplotlib.backends.backend_qtagg import (
     FigureCanvasQTAgg as Canvas, NavigationToolbar2QT as Toolbar)
 
 import psd_core as core
+import psd_cristal as cristal
 try:
     from psd_version import VERSION
 except Exception:
@@ -508,10 +509,16 @@ class Pagina(QWidget):
             r, c = divmod(k, cols)
             w, h = 1 / cols, 1 / filas
             x0, y0 = c * w, 1 - (r + 1) * h
+            # banda superior: título (≈28 pt) + leyendas fuera del gráfico (puntos medidos en cristal.sacar_leyendas)
+            leg_pt = max((getattr(a, "_psd_leg_pt", 0) for a in axs), default=0)
+            ph = h * fig.bbox.height * 72 / fig.dpi               # alto de la celda en puntos
             if self._apilar:
-                pos = [x0 + 0.06 * w, y0 + 0.19 * h, 0.89 * w, 0.64 * h]
+                bot, top0, wx, ww = 0.19, 0.17, 0.06, 0.89
             else:
-                pos = [x0 + 0.075 * w, y0 + 0.17 * h, 0.89 * w - 0.01, 0.70 * h]
+                bot, top0, wx, ww = 0.17, 0.13, 0.075, 0.89 - 0.01 / w
+            top = max(top0, (28 + leg_pt) / ph) if ph > 0 else top0
+            alto = max(0.30, 1 - bot - top)
+            pos = [x0 + wx * w, y0 + bot * h, ww * w, alto * h]
             for ax in axs:
                 ax.set_position(pos)
                 ax.tick_params(axis="x", labelbottom=True) if ax is axs[0] else None
@@ -521,8 +528,8 @@ class Pagina(QWidget):
                 try:
                     rend = fig.canvas.get_renderer()
                     bb = axs[0].yaxis.get_tightbbox(rend)
-                    if bb is not None and bb.x0 < 6:
-                        ex = (6 - bb.x0) / fig.bbox.width
+                    if bb is not None and bb.x0 < 22:
+                        ex = (22 - bb.x0) / fig.bbox.width
                         for ax in axs:
                             ax.set_position([pos[0] + ex, pos[1], pos[2] - ex, pos[3]])
                 except Exception:
@@ -530,6 +537,7 @@ class Pagina(QWidget):
 
     def dibujar(self):
         if self.fig is not None:
+            cristal.preparar(self.fig, self._apilar, self._aplicar_seleccion)      # leyendas fuera del área de trazado + fondo de cristal
             self._grupos = self._detectar_grupos()
             if self._sel:
                 claves = {self._k(g) for g, _ in self._grupos}
@@ -629,6 +637,7 @@ class _HiloCarga(QThread):
 class Ventana(QMainWindow):
     def __init__(self):
         super().__init__()
+        cristal.aplicar(str(self._config().value("estilo_graficos", "cristal")))   # antes de crear las figuras
         self.setWindowTitle(f"PSD · Reportabilidad — Planta Santo Domingo · versión {VERSION}")
         self.resize(1360, 860)
         self.setMinimumSize(520, 380)
@@ -680,6 +689,22 @@ class Ventana(QMainWindow):
                "Reparte lo cargado por mes y crea/actualiza una base por mes en la carpeta compartida")
         accion(mn, "Guardar reportes en carpeta compartida", self.guardar_reportes_compartida,
                "Deja el Excel y la presentación PPTX del mes seleccionado en la carpeta compartida (Reportes/AAAA-MM)")
+        mn = m.addMenu("Estilo de gráficos")
+        grp = QActionGroup(mn)
+        grp.setExclusive(True)
+        self._ac_estilo = {}
+        tips = {"cristal": "Paneles de vidrio redondeados sobre malla de degradados verdes",
+                "sutil": "Igual, con fondo más oscuro y paneles más opacos (más sobrio)",
+                "clasico": "Fondo liso oscuro, como antes"}
+        for k, nom in cristal.ESTILOS.items():
+            ac = mn.addAction(nom)
+            ac.setCheckable(True)
+            ac.setChecked(k == cristal.ESTILO)
+            ac.setToolTip(tips[k])
+            ac.setStatusTip(tips[k])
+            grp.addAction(ac)
+            ac.triggered.connect(lambda _=False, k=k: self.cambiar_estilo(k))
+            self._ac_estilo[k] = ac
         m.addSeparator()
         accion(m, "Limpiar", self.limpiar)
         accion(m, "Imprimir / PDF…", self.imprimir, "Imprime la pestaña actual (gráficos y tabla) o la guarda como PDF")
@@ -2564,6 +2589,29 @@ class Ventana(QMainWindow):
         dlg.exec()
         dlg.deleteLater()
 
+    def _config(self):
+        return self.__dict__.setdefault("_cfg", QSettings("LuxMinerals", "PSD_Reportabilidad", self))
+
+    def cambiar_estilo(self, estilo):
+        """Cambia entre Cristal / Cristal sutil / Clásico: guarda la preferencia y redibuja todos los gráficos."""
+        cristal.aplicar(estilo)
+        self._config().setValue("estilo_graficos", cristal.ESTILO)
+        for pg in self.p.values():
+            if getattr(pg, "fig", None) is not None:
+                pg.fig.set_facecolor(matplotlib.rcParams["figure.facecolor"])
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            if getattr(self, "R", None):
+                self.refrescar()
+                self._comp_sucio = True
+                self._comp_si_visible()
+            else:
+                for pg in self.p.values():
+                    if getattr(pg, "fig", None) is not None:
+                        pg.canvas.draw_idle()
+        finally:
+            QApplication.restoreOverrideCursor()
+
     def acerca_de(self):
         QMessageBox.information(
             self, "Acerca de",
@@ -2580,6 +2628,7 @@ class Ventana(QMainWindow):
         try:
             pg._sel, pg._fijar_alto = {clave}, False
             fig.set_size_inches(ancho, alto, forward=False)
+            cristal.sacar_leyendas(fig, True)           # leyendas en filas que quepan en el ancho de la lámina
             pg._aplicar_seleccion()
             buf = io.BytesIO()
             fig.savefig(buf, format="png", dpi=dpi, facecolor=fig.get_facecolor())
@@ -2587,6 +2636,7 @@ class Ventana(QMainWindow):
         finally:
             pg._sel, pg._fijar_alto = sel, fijar
             fig.set_size_inches(viejo[0], viejo[1], forward=False)
+            cristal.sacar_leyendas(fig, True)
 
     def exportar_pdf(self):
         """Resumen en PDF horizontal: el usuario marca pestañas, gráficos y tablas."""

@@ -9,6 +9,7 @@ import json
 
 import matplotlib
 import matplotlib.backends.backend_svg
+import psd_cristal
 from PySide6.QtCore import Qt
 
 FORMATO = 1
@@ -24,7 +25,8 @@ def _svg(fig, ancho, alto):
     try:
         fig.set_size_inches(ancho, alto, forward=False)
         buf = io.StringIO()
-        with matplotlib.rc_context({"svg.fonttype": "none", "svg.hashsalt": "psd"}):
+        # el visor (pestañas claras/oscuras propias) recibe el SVG con fondo liso, sin la malla de cristal
+        with matplotlib.rc_context({"svg.fonttype": "none", "svg.hashsalt": "psd"}), psd_cristal.modo_plano(fig):
             fig.savefig(buf, format="svg", facecolor=fig.get_facecolor())
         txt = buf.getvalue()
     finally:
