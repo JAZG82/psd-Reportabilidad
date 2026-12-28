@@ -63,9 +63,13 @@ _FOCOS = [
 def malla(w, h, intensidad=1.0):
     """Imagen RGBA uint8 (h×w, fila 0 = arriba) con la malla de degradados; se cachea por tamaño."""
     w, h = max(int(w), 2), max(int(h), 2)
-    clave = (w, h, round(intensidad, 2))
+    # se genera en tamaños «escalonados» y se recorta: al redimensionar la ventana no se regenera en cada píxel
+    qw, qh = -(-w // 192) * 192, -(-h // 384) * 384
+    clave = (qw, qh, round(intensidad, 2))
     if clave in _cache:
-        return _cache[clave]
+        return _cache[clave][:h, :w]
+    w0, h0 = w, h
+    w, h = qw, qh
     esc = 8
     lw, lh = max(w // esc, 2) + 1, max(h // esc, 2) + 1
     xs = (np.arange(lw) * esc)[None, :].astype(np.float32)
@@ -100,7 +104,7 @@ def malla(w, h, intensidad=1.0):
     if len(_cache) >= 3:
         _cache.pop(next(iter(_cache)))
     _cache[clave] = out
-    return out
+    return out[:h0, :w0]
 
 
 _brillo = {}
@@ -159,21 +163,26 @@ class FondoCristal(Artist):
             except Exception:
                 pass
         gc.restore()
-        cajas = []
-        for axs in _grupos(fig):
-            bbs = []
-            for ax in axs:
-                try:
-                    bb = ax.get_tightbbox(renderer)
-                except Exception:
-                    bb = None
-                if bb is not None and bb.width > 0:
-                    bbs.append(bb)
-            if not bbs:
-                continue
-            x0 = min(b.x0 for b in bbs); x1 = max(b.x1 for b in bbs)
-            y0 = min(b.y0 for b in bbs); y1 = max(b.y1 for b in bbs)
-            cajas.append([x0, y0, x1, y1])
+        grupos = _grupos(fig)
+        clave = (round(W), round(H), tuple((id(ax), tuple(round(v, 4) for v in ax.get_position().bounds), getattr(ax, "_psd_leg_pt", 0))
+                                            for axs in grupos for ax in axs))
+        if getattr(self, "_clave", None) == clave:       # el cuadro de cada panel solo se recalcula si cambió el diseño
+            cajas = [list(c) for c in self._cajas]
+        else:
+            cajas = []
+            for axs in grupos:
+                bbs = []
+                for ax in axs:
+                    try:
+                        bb = ax.get_tightbbox(renderer)
+                    except Exception:
+                        bb = None
+                    if bb is not None and bb.width > 0:
+                        bbs.append(bb)
+                if not bbs:
+                    continue
+                cajas.append([min(b.x0 for b in bbs), min(b.y0 for b in bbs), max(b.x1 for b in bbs), max(b.y1 for b in bbs)])
+            self._clave, self._cajas = clave, [list(c) for c in cajas]
         if not cajas:
             return
         mx, my = 9 * esc, 8 * esc
