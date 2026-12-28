@@ -206,6 +206,7 @@ class Datos:
         self.oficial = []                 # lotes oficiales (filtrado V-S humedad)
         self.p80_ro = []                  # P80 rougher
         self.p80_cn = []                  # P80 concentrado
+        self.p80_rel = []                 # P80 relave
         self.fuentes = {}                 # tipo -> nombre de archivo
         self.ult_meses = {}               # tipo -> meses que trajo el último archivo cargado de ese tipo
         self.avisos = []
@@ -257,7 +258,7 @@ class Datos:
             self.dups_control = [c for c in self.dups_control if _ym(c[0]) not in meses] + \
                                 [c for c in getattr(t, "dups_control", []) if ok(c[0])]
         else:
-            for att in (("p80_ro", "p80_cn") if tipo == "p80" else ("oficial",)):
+            for att in (("p80_ro", "p80_cn", "p80_rel") if tipo == "p80" else ("oficial",)):
                 nuevo = [x for x in getattr(t, att) if ok(x["fecha"])]
                 meses = {_ym(x["fecha"]) for x in nuevo}
                 setattr(self, att, [x for x in getattr(self, att) if _ym(x["fecha"]) not in meses] + nuevo)
@@ -272,7 +273,7 @@ class Datos:
             if any(a[k] for k in ("cab", "conc", "rel")):
                 m.add(_ym(a["fecha"]))
         m |= _filtrar_oficial(self.oficial)
-        for lst in (self.p80_ro, self.p80_cn):
+        for lst in (self.p80_ro, self.p80_cn, self.p80_rel):
             for p in lst:
                 m.add(_ym(p["fecha"]))
         return sorted(m)
@@ -690,6 +691,15 @@ class Datos:
                                         p50=num(ws.cell(r, 41).value),
                                         m100=num(ws.cell(r, 42).value),
                                         obj=num(ws.cell(r, 43).value)))
+        if "Relave" in wb.sheetnames:                      # misma disposición de columnas que Rouger
+            ws = wb["Relave"]
+            for r in range(4, ws.max_row + 1):
+                d, t = fecha(ws.cell(r, 1).value), turno(ws.cell(r, 2).value)
+                p80 = ws.cell(r, 40).value
+                if d and t and p80 not in (None, ""):
+                    self.p80_rel.append(dict(fecha=d, turno=t, p80=num(p80), p80_txt=str(p80),
+                                             p50=num(ws.cell(r, 41).value), m100=num(ws.cell(r, 42).value),
+                                             obj=num(ws.cell(r, 43).value)))
 
     # -- Filtrado oficial ------------------------------------------------------
     def _oficial(self, wb):
@@ -1154,8 +1164,8 @@ def calcular(d, plan=None):
                                  f"{fmt_fecha(r['fecha'])}: Jefe de Turno {fx(r['wet_jt'], 2)} t vs Filtrado V-S humedad {fx(r['wet'], 2)} t húmedas"))
     # --- P80
     mm = lambda l: [p for p in l if d.mes is None or _ym(p["fecha"]) == d.mes]
-    R.p80_ro, R.p80_cn = mm(d.p80_ro), mm(d.p80_cn)
-    for nombre, lista in (("rougher", R.p80_ro), ("concentrado", R.p80_cn)):
+    R.p80_ro, R.p80_cn, R.p80_rel = mm(d.p80_ro), mm(d.p80_cn), mm(d.p80_rel)
+    for nombre, lista in (("rougher", R.p80_ro), ("concentrado", R.p80_cn), ("relave", R.p80_rel)):
         fuera = [p for p in lista if p["p80"] is None]
         if fuera:
             R.issues.append(("baja", f"P80 {nombre} fuera de rango",
@@ -1508,7 +1518,7 @@ def meses_de_tipo(d, tipo):
         return sorted({_ym(a["fecha"]) for a in d.asignacion
                        if a["fecha"].year >= 2020 and any(a[k] for k in ("cab", "conc", "rel"))})
     if tipo == "p80":
-        return sorted({_ym(p["fecha"]) for p in d.p80_ro + d.p80_cn})
+        return sorted({_ym(p["fecha"]) for p in d.p80_ro + d.p80_cn + d.p80_rel})
     return sorted(_filtrar_oficial(d.oficial))
 
 
@@ -1537,7 +1547,8 @@ def seccion_mes(d, tipo, ym):
                     raros=[list(c) for c in d.codigos_raros if en(c[0])],
                     dups=[[c[0], c[1], c[2], list(c[3])] for c in d.dups_control if en(c[0])])
     if tipo == "p80":
-        return dict(p80_ro=[p for p in d.p80_ro if en(p["fecha"])], p80_cn=[p for p in d.p80_cn if en(p["fecha"])])
+        return dict(p80_ro=[p for p in d.p80_ro if en(p["fecha"])], p80_cn=[p for p in d.p80_cn if en(p["fecha"])],
+                    p80_rel=[p for p in d.p80_rel if en(p["fecha"])])
     return dict(oficial=[o for o in d.oficial if en(o["fecha"])])
 
 
@@ -1554,6 +1565,7 @@ def _aplicar_seccion(d, tipo, sec):
         t.dups_control = [(c[0], c[1], c[2], list(c[3])) for c in sec.get("dups", [])]
     elif tipo == "p80":
         t.p80_ro, t.p80_cn = sec.get("p80_ro", []), sec.get("p80_cn", [])
+        t.p80_rel = sec.get("p80_rel", [])
     else:
         t.oficial = sec.get("oficial", [])
     d._fusionar(t, tipo)

@@ -2098,8 +2098,9 @@ class Ventana(QMainWindow):
     def pg_p80(self, R):
         pg, d = self.p["p80"], self.datos
         pg.limpiar()
-        axs = pg.fig.subplots(3, 1)
+        axs = pg.fig.subplots(4, 1)
         filas = []
+        rel = list(R.p80_rel)
         ro = list(R.p80_ro)
         cn = list(R.p80_cn)
 
@@ -2118,12 +2119,16 @@ class Ventana(QMainWindow):
         serie(axs[0], ro, "p80", BLUE, "P80 rougher (µm)", obj_ro, f"Objetivo {fn(obj_ro, 0)} µm")
         serie(axs[1], cn, "p80", ORANGE, "P80 concentrado (µm)")
         serie(axs[2], cn, "m100", ORANGE, "% pasante malla 100 en concentrado", 95, "Objetivo 95 %")
+        serie(axs[3], rel, "p80", AQUA, "P80 relave (µm)")          # sin objetivo: el 130 de la hoja Relave es copia de Rougher
         for p in ro:
             filas.append(("Rougher", fd(p["fecha"]), p["turno"], p["p80_txt"] if p["p80"] is None else fn(p["p80"], 1),
                           fn(p["p50"], 1) if p["p50"] else "< 44", fn(p["m100"], 1), "—"))
         for p in cn:
             filas.append(("Concentrado", fd(p["fecha"]), p["turno"], p["p80_txt"] if p["p80"] is None else fn(p["p80"], 1),
                           fn(p["p50"], 1) if p["p50"] else "< 44", fn(p["m100"], 1), str(p["id"] or "—")))
+        for p in rel:
+            filas.append(("Relave", fd(p["fecha"]), p["turno"], p["p80_txt"] if p["p80"] is None else fn(p["p80"], 1),
+                          fn(p["p50"], 1) if p["p50"] else "< 44", fn(p["m100"], 1), "—"))
         pg.llenar(["Muestra", "Fecha", "Turno", "P80 (µm)", "P50 (µm)", "% pas. M100", "ID"], filas)
         pg.dibujar()
 
