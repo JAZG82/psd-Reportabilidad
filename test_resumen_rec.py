@@ -37,8 +37,38 @@ def main():
                 assert r["cu_filt_t"] is None            # nunca se estima
             if r["molido"] <= 0 or not r["cab"]:
                 assert r["rec_bm"] is None
+        # lotes fuera del rango con molienda no entran al balance de masa; los totales de Cu filtrado no cambian
+        fm = sorted({r["fecha"] for r in R.turnos if r["molido"] > 0 and r["cab"]})
+        fin = fm[-1] + __import__("datetime").timedelta(days=1)
+        dentro = [l for l in R.lotes if l["fecha"] and fm[0] <= l["fecha"] <= fin and l["cut"] and l["dry"] is not None]
+        cu_dentro = sum(l["dry"] * l["cut"] / 100 for l in dentro) / 1000
+        assert abs(K["rec_bm"] - cu_dentro / K["cu_alim"] * 100) < 1e-9
+        for k in ("rec_bm", "rec_in_bm", "rec_s_bm"):
+            assert K[k] is None or K[k] <= 100, (mes, k, K[k])
+        if mes == (2026, 11):
+            assert K["bm_excl_n"] > 0 and any(i[1].startswith("Lotes filtrados fuera") for i in R.issues)
+            assert K["cu_filt"] > cu_dentro                       # el total filtrado sigue incluyendo todo
+        if mes == (2026, 12):
+            assert abs(K["rec_bm"] - 73.07) < 0.05 and abs(K["rec_in_bm"] - 76.35) < 0.05 and abs(K["rec_s_bm"] - 24.23) < 0.05
+        print(mes, "bm CuT/CuI/CuS:", round(K["rec_bm"], 1), round(K["rec_in_bm"], 1), round(K["rec_s_bm"], 1), "excluidos:", K["bm_excl_n"], round(K["bm_excl_cu"], 1))
         print(mes, "turnos con rec_bm:", n, "rec_s_bm:", round(K["rec_s_bm"], 1))
     print("OK")
 
 
 main()
+
+
+def test_clave_graficos():
+    import re
+    from psd_app import Pagina
+    a = Pagina._k("Pareto de detenciones por causa (h, sin repetir lo que coincide entre áreas): 90,5 h en 25 evento(s)")
+    b = Pagina._k("Pareto de detenciones por causa (h, sin repetir lo que coincide entre áreas): 12,0 h en 7 evento(s)")
+    assert a == b
+    assert Pagina._k("Variación del stock entre el 01-12-26 y el 22-12-26, último día") == Pagina._k("Variación del stock entre el 01-11-26 y el 18-11-26, último día")
+    assert Pagina._k("MIBC (mm/min)") == Pagina._k("MIBC (g/ton)")
+    assert Pagina._k("Gráfico 3") == "Gráfico 3"
+
+
+if os.environ.get("QT_QPA_PLATFORM"):
+    test_clave_graficos()
+    print("claves OK")

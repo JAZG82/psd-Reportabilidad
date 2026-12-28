@@ -411,8 +411,12 @@ class Pagina(QWidget):
     # -- selección de gráficos ------------------------------------------------
     @staticmethod
     def _k(titulo):
-        """Clave estable del gráfico: no cambia con la unidad (mm/min ↔ g/ton)."""
-        return re.sub(r"\((mm/min|g/ton)\)", "(u)", titulo)
+        """Clave estable del gráfico: no cambia con la unidad (mm/min ↔ g/ton) ni con los números o fechas del título
+        (p. ej. «90,5 h en 25 evento(s)» o «entre el 01-12-26 y el 22-12-26»)."""
+        t = re.sub(r"\((mm/min|g/ton)\)", "(u)", titulo)
+        if re.fullmatch(r"\s*Gráfico \d+\s*", t):
+            return t
+        return re.sub(r"\d[\d.,:/\-]*", "#", t)
 
     def _detectar_grupos(self):
         """Agrupa los ejes por posición (un eje gemelo comparte posición con su principal)."""
@@ -1440,6 +1444,13 @@ class Ventana(QMainWindow):
         return [r for r in R.dias if u and r["fecha"] <= u]
 
     # -- Resumen --------------------------------------------------------------
+    @staticmethod
+    def _nota_bm_excl(K):
+        if not K.get("bm_excl_n"):
+            return ""
+        return (f" · se excluyen {K['bm_excl_n']} lotes ({fn(K['bm_excl_cu'], 1)} t Cu) filtrados después del "
+                f"{fd(K['bm_excl_desde'])}, sin molienda reportada")
+
     def _filas_recepcion(self, R):
         rec = getattr(R, "rec", {"hay": False})
         if not rec.get("hay") or not rec.get("kpi"):
@@ -1487,7 +1498,7 @@ class Ventana(QMainWindow):
              f"solo lotes con ley; {fn(K['dry_sin_ley'], 1)} t secas sin ley"),
             ("Rec CuT balance de masa (%)", fn(K["rec_bm"], 1), fn(pl["rec"], 1),
              (("+" if K["rec_bm"] - pl["rec"] >= 0 else "") + fn(K["rec_bm"] - pl["rec"], 1, " pp")) if K["rec_bm"] else "",
-             "acumulado del periodo; sesgo a la baja por lotes sin ley"),
+             "acumulado del periodo; sesgo a la baja por lotes sin ley" + self._nota_bm_excl(K)),
             ("Rec CuT por leyes (%)", fn(K["rec_leyes"], 1), fn(pl["rec"], 1),
              (("+" if K["rec_leyes"] - pl["rec"] >= 0 else "") + fn(K["rec_leyes"] - pl["rec"], 1, " pp")) if K["rec_leyes"] else "",
              f"dos productos, ponderada por molido, {K['n_rec']} turnos"),
@@ -1496,10 +1507,10 @@ class Ventana(QMainWindow):
             ("Ley concentrado filtrado Cu insoluble (%)", fn(K["conc_in"], 2), "", "",
              f"CuT − CuS; {K['lotes_in']} de {K['lotes_in_de']} lotes con CuS"),
             ("Rec CuS balance de masa (%)", fn(K["rec_s_bm"], 1), "", "",
-             "Cu soluble filtrado / alimentado (CuS del Log), acumulado; mismos turnos y lotes que CuI"),
+             "Cu soluble filtrado / alimentado (CuS del Log), acumulado; mismos turnos y lotes que CuI" + self._nota_bm_excl(K)),
             ("Rec CuI balance de masa (%)", fn(K["rec_in_bm"], 1), core.texto_plan_in(pl),
              core.evaluar_plan_in(K["rec_in_bm"], pl),
-             "Cu insoluble filtrado / alimentado, acumulado; sesgo a la baja por lotes sin ley"),
+             "Cu insoluble filtrado / alimentado, acumulado; sesgo a la baja por lotes sin ley" + self._nota_bm_excl(K)),
             ("Rec CuI por leyes (%)", fn(K["rec_in_leyes"], 1), core.texto_plan_in(pl),
              core.evaluar_plan_in(K["rec_in_leyes"], pl),
              f"dos productos con CuT − CuS, {K['n_rec_in']} turnos"),
@@ -2724,7 +2735,10 @@ class Ventana(QMainWindow):
                     res.append((ruta, x))
                 for q in range(x.childCount()):
                     c = x.child(q)
-                    rec_(c, ruta + "/" + c.text(0))
+                    nom = c.text(0)
+                    if nom.startswith("Gráfico: "):          # título dependiente de datos: clave normalizada
+                        nom = "Gráfico: " + Pagina._k(nom[9:])
+                    rec_(c, ruta + "/" + nom)
             for j in range(arbol.topLevelItemCount()):
                 r_ = arbol.topLevelItem(j)
                 rec_(r_, str(r_.data(0, Qt.UserRole)))
@@ -2732,26 +2746,37 @@ class Ventana(QMainWindow):
 
         def guardar_pref():
             marcadas = [ruta for ruta, it in hojas() if it.checkState(0) == Qt.Checked]
-            self._c().setValue("pdf_preferida", json.dumps(marcadas, ensure_ascii=False))
+            todas = [ruta for ruta, _ in hojas()]
+            self._c().setValue("pdf_preferida", json.dumps(dict(marcadas=marcadas, todas=todas), ensure_ascii=False))
             QMessageBox.information(dlg, "Preferida", f"Selección guardada como preferida ({len(marcadas)} elementos).")
 
         def cargar_pref(avisar=True):
             crudo = self._c().value("pdf_preferida", "")
             try:
-                guardadas = set(json.loads(crudo)) if crudo else None
+                cr = json.loads(crudo) if crudo else None
+                if isinstance(cr, list):                       # formato antiguo: solo las marcadas
+                    cr = dict(marcadas=cr, todas=None)
+                guardadas = set(cr["marcadas"]) if cr else None
+                universo = set(cr["todas"]) if cr and cr.get("todas") else None
             except Exception:
-                guardadas = None
+                guardadas = universo = None
             if guardadas is None:
                 if avisar:
                     QMessageBox.information(dlg, "Preferida", "Todavía no hay una selección preferida guardada.")
                 return False
+            nuevos = 0
             for ruta, it in hojas():
                 it.setCheckState(0, Qt.Checked if ruta in guardadas else Qt.Unchecked)
+                if universo is not None and ruta not in universo:
+                    nuevos += 1
+            self._pref_nuevos = nuevos
             return True
         b3.clicked.connect(guardar_pref)
         b4.clicked.connect(lambda: cargar_pref(True))
         if cargar_pref(False):
-            lay.insertWidget(1, QLabel("Se cargó la selección preferida (puede cambiarla; «Marcar todo» / «Desmarcar todo» la reemplazan)."))
+            n_ = getattr(self, "_pref_nuevos", 0)
+            lay.insertWidget(1, QLabel("Se cargó la selección preferida (puede cambiarla; «Marcar todo» / «Desmarcar todo» la reemplazan)."
+                                       + (f"\n{n_} elementos nuevos sin marcar (no existían cuando la guardó)." if n_ else "")))
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Generar PDF…")
         bb.accepted.connect(dlg.accept)

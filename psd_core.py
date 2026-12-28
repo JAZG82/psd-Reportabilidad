@@ -1301,6 +1301,13 @@ def calcular(d, plan=None):
     cu_alim = sum(r["molido"] * r["cab"] / 100.0 for r in con_cab)
     con_cus = [r for r in con_cab if r["cab_cus"] is not None]
     rec_ok = [r for r in filas if r["rec"] and r["molido"] > 0]
+    # Balance de masa: solo cuentan los lotes filtrados entre el primer y el último día con molienda y ley de cabeza
+    # (+1 día por el desfase del filtrado). Lotes fuera de ese rango (p. ej. días sin molienda reportada) no tienen
+    # alimentación contra la cual compararse y inflarían la recuperación.
+    f_mol = sorted({r["fecha"] for r in con_cab})
+    f_ini, f_fin = (f_mol[0], f_mol[-1] + dt.timedelta(days=1)) if f_mol else (None, None)
+    en_rango = lambda l: f_ini is not None and l["fecha"] is not None and f_ini <= l["fecha"] <= f_fin
+    K_excl = [l for l in lotes if not en_rango(l)]
 
     # Cu insoluble (CuT − CuS): mismo balance de masa que el Cu total, solo con turnos/lotes que tienen CuS
     con_in = [r for r in filas if r["molido"] > 0 and r["cab_in"] is not None]
@@ -1309,8 +1316,18 @@ def calcular(d, plan=None):
     dry_in = sum(l["dry"] for l in lotes_in) / 1000.0
     cu_in_filt = sum(l["dry"] * insoluble(l["cut"], l["cus"]) / 100.0 for l in lotes_in) / 1000.0
     rec_in_ok = [r for r in filas if r["rec_in"] and r["molido"] > 0]
-
+    cu_filt_bm = sum(l["dry"] * l["cut"] / 100.0 for l in con_ley if en_rango(l)) / 1000.0
+    cu_in_filt_bm = sum(l["dry"] * insoluble(l["cut"], l["cus"]) / 100.0 for l in lotes_in if en_rango(l)) / 1000.0
+    excl_cu = sum(l["dry"] * l["cut"] / 100.0 for l in K_excl if l["dry"] is not None and l["cut"]) / 1000.0
     K = {}
+    K["bm_excl_n"], K["bm_excl_cu"] = len(K_excl), excl_cu
+    K["bm_excl_desde"] = f_fin
+    K["bm_excl_lotes"] = [l["met"] for l in K_excl]
+    if K_excl and f_fin:
+        R.issues.append(("alta", "Lotes filtrados fuera del balance de masa",
+                         f"{len(K_excl)} lotes / {fx(excl_cu, 1)} t Cu filtrados en días sin molienda reportada "
+                         f"(después del {fmt_fecha(f_fin)}): excluidos del balance de masa; revise el Reporte Jefe de Turno "
+                         f"o es inventario del circuito"))
     K["molido"] = molido_tot
     K["molido_con_ley"] = molido_cab
     K["horas"] = sum(r["horas"] or 0 for r in filas)
@@ -1324,20 +1341,20 @@ def calcular(d, plan=None):
     K["conc"] = (sum(l["dry"] * l["cut"] for l in con_ley) / 1000.0 / dry_con_ley) if dry_con_ley else None
     K["cu_filt"] = cu_filt
     K["dry_sin_ley"] = dry - dry_con_ley
-    K["rec_bm"] = cu_filt / cu_alim * 100 if cu_alim else None
+    K["rec_bm"] = cu_filt_bm / cu_alim * 100 if cu_alim else None
     K["rec_leyes"] = (sum(r["rec"] * r["molido"] for r in rec_ok) / sum(r["molido"] for r in rec_ok)
                       if rec_ok else None)
     K["n_rec"] = len(rec_ok)
     K["cab_in"] = cu_in_alim / sum(r["molido"] for r in con_in) * 100 if con_in else None
     K["conc_in"] = cu_in_filt / dry_in * 100 if dry_in else None
     K["cu_in_alim"], K["cu_in_filt"] = cu_in_alim, cu_in_filt
-    K["rec_in_bm"] = cu_in_filt / cu_in_alim * 100 if cu_in_alim else None
+    K["rec_in_bm"] = cu_in_filt_bm / cu_in_alim * 100 if cu_in_alim else None
     K["rec_in_leyes"] = (sum(r["rec_in"] * r["molido"] for r in rec_in_ok) / sum(r["molido"] for r in rec_in_ok)
                          if rec_in_ok else None)
     K["n_rec_in"] = len(rec_in_ok)
     # Cu soluble (CuS): mismo balance de masa y mismos turnos/lotes que el Cu insoluble (así CuT = CuS + CuI)
     cu_s_alim = sum(r["molido"] * r["cab_cus"] / 100.0 for r in con_in)
-    cu_s_filt = sum(l["dry"] * l["cus"] / 100.0 for l in lotes_in) / 1000.0
+    cu_s_filt = sum(l["dry"] * l["cus"] / 100.0 for l in lotes_in if en_rango(l)) / 1000.0
     K["cu_s_alim"], K["cu_s_filt"] = cu_s_alim, cu_s_filt
     K["rec_s_bm"] = cu_s_filt / cu_s_alim * 100 if cu_s_alim else None
     K["n_cab_in"] = len(con_in)
@@ -1372,9 +1389,10 @@ def calcular(d, plan=None):
         cu_if = sum(l["dry"] * insoluble(l["cut"], l["cus"]) / 100000.0 for l in ls
                     if l["dry"] is not None and insoluble(l["cut"], l["cus"]) is not None)
         cum_in_alim += cu_ia
-        cum_in_filt += cu_if
+        cum_in_filt += sum(l["dry"] * insoluble(l["cut"], l["cus"]) / 100000.0 for l in ls
+                           if l["dry"] is not None and insoluble(l["cut"], l["cus"]) is not None and en_rango(l))
         cum_cu_alim += cu_a
-        cum_cu_filt += cu_f
+        cum_cu_filt += sum(l["dry"] * l["cut"] / 100000.0 for l in ls if l["cut"] and l["dry"] is not None and en_rango(l))
         dj = d.dias.get(f, {})
         D.append(dict(
             fecha=f,
