@@ -2462,6 +2462,7 @@ class Ventana(QMainWindow):
         dlg.resize(560, 640)
         lay = QVBoxLayout(dlg)
         lay.addWidget(QLabel("Marque las pestañas, gráficos y tablas que irán en el PDF.\n"
+                             "En Resumen → Tabla puede elegir sección por sección o indicador por indicador.\n"
                              "Por defecto va la pestaña Resumen completa; marque más si los necesita."))
         arbol = QTreeWidget()
         arbol.setHeaderHidden(True)
@@ -2490,6 +2491,24 @@ class Ventana(QMainWindow):
                     h.setCheckState(0, marcado)
                     h.setData(0, Qt.UserRole, ("t", tb))
                     n += 1
+                    if clave == "resumen" and tb is pg.tabla:
+                        # filas elegibles: los títulos de sección (fila sin valor) agrupan a los indicadores que siguen
+                        h.setFlags(h.flags() | Qt.ItemIsAutoTristate)
+                        sec = h
+                        for i in range(tb.rowCount()):
+                            nombre = tb.item(i, 0).text() if tb.item(i, 0) else ""
+                            vacia = not any(tb.item(i, j) and tb.item(i, j).text().strip() for j in range(1, tb.columnCount()))
+                            if vacia:
+                                sec = QTreeWidgetItem(h, [nombre])
+                                sec.setFlags(sec.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+                                sec.setCheckState(0, marcado)
+                                sec.setData(0, Qt.UserRole, ("fila", i))
+                            else:
+                                f = QTreeWidgetItem(sec, [nombre])
+                                f.setFlags(f.flags() | Qt.ItemIsUserCheckable)
+                                f.setCheckState(0, marcado)
+                                f.setData(0, Qt.UserRole, ("fila", i))
+                        h.setExpanded(False)
             if not n:
                 arbol.takeTopLevelItem(arbol.indexOfTopLevelItem(raiz))
                 continue
@@ -2519,8 +2538,25 @@ class Ventana(QMainWindow):
             gs, ts = [], []
             for k in range(raiz.childCount()):
                 h = raiz.child(k)
-                if h.checkState(0) == Qt.Checked:
-                    tipo, v = h.data(0, Qt.UserRole)
+                tipo, v = h.data(0, Qt.UserRole)
+                if tipo == "t" and h.childCount():          # tabla con filas elegibles (Resumen)
+                    filas = []
+                    def reunir(it):
+                        for q in range(it.childCount()):
+                            c = it.child(q)
+                            if c.childCount():
+                                reunir(c)
+                            elif c.checkState(0) == Qt.Checked:
+                                filas.append(c.data(0, Qt.UserRole)[1])
+                    reunir(h)
+                    # un título de sección va si alguna de sus filas va
+                    tit = [h.child(q) for q in range(h.childCount()) if h.child(q).childCount()]
+                    for sc in tit:
+                        if sc.checkState(0) != Qt.Unchecked:
+                            filas.append(sc.data(0, Qt.UserRole)[1])
+                    if filas:
+                        ts.append((v, sorted(set(filas))))
+                elif h.checkState(0) == Qt.Checked:
                     (gs if tipo == "g" else ts).append(v)
             if gs or ts:
                 elegidos.append((raiz.data(0, Qt.UserRole), raiz.text(0), gs, ts))
@@ -2553,9 +2589,14 @@ class Ventana(QMainWindow):
                     html.append('<p><img src="data:image/png;base64,' + base64.b64encode(png).decode() +
                                 '" width="1000"></p>')
                 for t in ts:
+                    solo = None
+                    if isinstance(t, tuple):
+                        t, solo = t
                     html.append('<table border="1" cellspacing="0" cellpadding="3" style="font-size:8pt"><tr>' +
                                 "".join(f"<th>{t.horizontalHeaderItem(j).text()}</th>" for j in range(t.columnCount())) + "</tr>")
                     for i in range(t.rowCount()):
+                        if solo is not None and i not in solo:
+                            continue
                         html.append("<tr>" + "".join(
                             f"<td>{t.item(i, j).text() if t.item(i, j) else ''}</td>" for j in range(t.columnCount())) + "</tr>")
                     html.append("</table><p></p>")
