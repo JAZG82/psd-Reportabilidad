@@ -5,6 +5,7 @@ recuperaciones, filtrado, P80 y reactivos como tablas y gráficos.
 Uso:  python psd_app.py [archivo.xlsx ...]
 """
 import os
+import re
 import sys
 import datetime as dt
 
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QComboBox,
     QPushButton, QLabel, QFileDialog, QTableWidget, QTableWidgetItem,
     QDoubleSpinBox, QSpinBox, QMessageBox, QSplitter, QAbstractItemView,
-    QHeaderView, QFrame, QDialog, QPlainTextEdit, QLineEdit, QDateEdit, QToolButton, QMenu)
+    QHeaderView, QFrame, QDialog, QPlainTextEdit, QLineEdit, QDateEdit, QToolButton, QMenu, QScrollArea)
 
 import matplotlib
 matplotlib.use("QtAgg")
@@ -71,39 +72,124 @@ def fd(d):
 
 # ----------------------------------------------------------- hover en gráficos
 class Hover:
-    """Etiqueta con el valor del punto más cercano al cursor."""
+    """Etiqueta con los valores del turno (posición X) bajo el cursor, no solo del punto exacto.
+
+    Varias llamadas sobre el mismo eje suman sus puntos; ejes gemelos (misma zona) se funden en una sola etiqueta."""
 
     def __init__(self, canvas, ax, pts):
+        import numpy as np
+        self._np = np
         self.canvas, self.ax = canvas, ax
-        self.pts = [p for p in pts if p[1] is not None]
+        pts = [p for p in pts if p[1] is not None]
+        prev = getattr(ax, "_psd_hover", None)
+        if prev is not None and prev.canvas is canvas:
+            prev.listas.append(pts)
+            prev._flat = None
+            self.ann = None
+            return
+        self.listas = [pts]
+        self._flat = None
+        ax._psd_hover = self
         self.ann = ax.annotate(
             "", xy=(0, 0), xytext=(12, 12), textcoords="offset points", fontsize=8,
             bbox=dict(boxstyle="round,pad=0.35", fc="#2b2b29", ec="#6b6a65"), zorder=20)
         self.ann.set_visible(False)
-        canvas.mpl_connect("motion_notify_event", self.move)
+        if not getattr(canvas, "_psd_hov", False):
+            canvas._psd_hov = True
+            canvas._psd_ultimo = None
+            canvas.mpl_connect("motion_notify_event", lambda ev, c=canvas: _hover_mover(c, ev))
+            canvas.mpl_connect("figure_leave_event", lambda ev, c=canvas: _hover_ocultar(c))
 
-    def move(self, ev):
-        vis = self.ann.get_visible()
-        if ev.inaxes is not self.ax or not self.pts:
-            if vis:
-                self.ann.set_visible(False)
-                self.canvas.draw_idle()
-            return
-        tr = self.ax.transData
-        best, dmin = None, 1e12
-        for x, y, txt in self.pts:
-            px, py = tr.transform((x, y))
-            dd = (px - ev.x) ** 2 + (py - ev.y) ** 2
-            if dd < dmin:
-                best, dmin = (x, y, txt), dd
-        if best and dmin < 28 ** 2:
-            self.ann.xy = (best[0], best[1])
-            self.ann.set_text(best[2])
-            self.ann.set_visible(True)
-            self.canvas.draw_idle()
-        elif vis:
-            self.ann.set_visible(False)
-            self.canvas.draw_idle()
+    def _puntos(self):
+        if self._flat is None:
+            self._flat = [p for l in self.listas for p in l]
+        return self._flat
+
+    def cerca(self, ev):
+        """(ancla_x, ancla_y, [textos]) del turno más cercano en X al cursor, o None."""
+        np = self._np
+        pts = self._puntos()
+        if not pts:
+            return None
+        xy = self.ax.transData.transform(np.array([(p[0], p[1]) for p in pts], dtype=float))
+        dx = np.abs(xy[:, 0] - ev.x)
+        ux = np.unique(np.round(xy[:, 0]))
+        gap = float(np.min(np.diff(ux))) if len(ux) > 1 else 50.0
+        tol = min(max(gap / 2 + 1, 10.0), 45.0)
+        k = int(np.argmin(dx))
+        if dx[k] > tol:
+            return None
+        grupo = [j for j in range(len(pts)) if abs(xy[j, 0] - xy[k, 0]) <= 3]
+        a = min(grupo, key=lambda j: abs(xy[j, 1] - ev.y))
+        textos = []
+        for j in grupo:
+            if pts[j][2] not in textos:
+                textos.append(pts[j][2])
+        return pts[a][0], pts[a][1], textos
+
+
+def _unir_textos(textos):
+    """Une etiquetas del mismo turno: la primera línea (fecha y turno) se muestra una sola vez."""
+    cab = textos[0].split("\n")[0]
+    lineas = [cab]
+    for t in textos:
+        ls = t.split("\n")
+        for j, l in enumerate(ls):
+            if j == 0 and l == cab:
+                continue
+            if l not in lineas:
+                lineas.append(l)
+    return "\n".join(lineas)
+
+
+def _hover_ocultar(canvas):
+    cambio = False
+    for ax in canvas.figure.axes:
+        h = getattr(ax, "_psd_hover", None)
+        if h is not None and h.ann is not None and h.ann.get_visible():
+            h.ann.set_visible(False)
+            cambio = True
+    canvas._psd_ultimo = None
+    if cambio:
+        canvas.draw_idle()
+
+
+def _hover_mover(canvas, ev):
+    if ev.x is None or ev.y is None:
+        return
+    zonas = {}
+    for ax in canvas.figure.axes:
+        h = getattr(ax, "_psd_hover", None)
+        if h is None or not ax.get_visible() or not ax.bbox.contains(ev.x, ev.y):
+            continue
+        r = h.cerca(ev)
+        if r:
+            clave = tuple(round(v) for v in ax.bbox.bounds)
+            zonas.setdefault(clave, []).append((h, r))
+    elegido = None
+    if zonas:
+        lista = next(iter(zonas.values()))
+        textos = [t for _, r in lista for t in r[2]]
+        h, r = lista[-1]                      # el eje de más arriba (gemelo) lleva la etiqueta
+        elegido = (h, r, _unir_textos(textos))
+    estado = None if elegido is None else (id(elegido[0]), elegido[1][0], elegido[2])
+    if estado == canvas._psd_ultimo:
+        return
+    canvas._psd_ultimo = estado
+    for ax in canvas.figure.axes:
+        h = getattr(ax, "_psd_hover", None)
+        if h is not None and h.ann is not None and (elegido is None or h is not elegido[0]):
+            h.ann.set_visible(False)
+    if elegido is not None:
+        h, r, txt = elegido
+        h.ann.xy = (r[0], r[1])
+        h.ann.set_text(txt)
+        px = h.ax.transData.transform((r[0], r[1]))[0]
+        derecha = px > h.ax.bbox.x1 - 190
+        h.ann.xyann = (-12, 12) if derecha else (12, 12)
+        h.ann.set_ha("right" if derecha else "left")
+        h.ann.set_visible(True)
+    canvas.draw_idle()
 
 
 def _letras_turno(ax, pos, letras, tam=6.5):
@@ -192,6 +278,30 @@ class MenuPersistente(QMenu):
         super().mouseReleaseEvent(e)
 
 
+class _Lienzo(Canvas):
+    """Lienzo que deja pasar la rueda del ratón al área con desplazamiento."""
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class _Apilado:
+    """Mismo trato que un QSplitter (addWidget, setSizes…), pero apilando en una columna con desplazamiento."""
+
+    def __init__(self, vl):
+        self.vl = vl
+        vl.addStretch(1)
+
+    def addWidget(self, w):
+        self.vl.insertWidget(self.vl.count() - 1, w)
+
+    def setSizes(self, *a):
+        pass
+
+    def setStretchFactor(self, *a):
+        pass
+
+
 class Pagina(QWidget):
     """Gráfico arriba (con barra de herramientas) y tabla abajo."""
 
@@ -202,30 +312,40 @@ class Pagina(QWidget):
         self._ajustada = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
-        self.split = QSplitter(Qt.Vertical)
-        lay.addWidget(self.split)
+        self._apilar = True        # gráficos uno bajo otro, a todo el ancho, con desplazamiento vertical
+        self._fijar_alto = True
+        self.alto_graf = 360       # píxeles por gráfico en pantalla
         self.fig = None
         if con_fig:
             self.fig = Figure(figsize=(10, alto_fig), constrained_layout=True)
-            self.canvas = Canvas(self.fig)
-            cont = QWidget()
-            v = QVBoxLayout(cont)
-            v.setContentsMargins(0, 0, 0, 0)
+            self.canvas = _Lienzo(self.fig)
             barra = QHBoxLayout()
             barra.setContentsMargins(0, 0, 0, 0)
             barra.addWidget(Toolbar(self.canvas, self), 1)
             self.btn_graf = QToolButton()
             self.btn_graf.setText("Gráficos ▾")
-            self.btn_graf.setToolTip("Elegir qué gráficos ver (uno solo, varios o todos). Al imprimir se usa esta selección.")
+            self.btn_graf.setToolTip("Elegir qué gráficos ver (uno solo, varios, todos o ninguno). Al imprimir se usa esta selección.")
             self.btn_graf.setPopupMode(QToolButton.InstantPopup)
             self.menu_graf = MenuPersistente(self.btn_graf)
             self.btn_graf.setMenu(self.menu_graf)
             barra.addWidget(self.btn_graf)
-            v.addLayout(barra)
-            v.addWidget(self.canvas, 1)
-            self._sel = None          # None = todos; si no, conjunto de títulos visibles
+            lay.addLayout(barra)
+            self.scroll = QScrollArea()
+            self.scroll.setWidgetResizable(True)
+            self.scroll.setFrameShape(QFrame.NoFrame)
+            interior = QWidget()
+            self._vl = QVBoxLayout(interior)
+            self._vl.setContentsMargins(0, 0, 0, 0)
+            self._vl.setSpacing(8)
+            self._vl.addWidget(self.canvas)
+            self.scroll.setWidget(interior)
+            lay.addWidget(self.scroll, 1)
+            self.split = _Apilado(self._vl)
+            self._sel = None          # None = todos; si no, conjunto de claves de gráficos visibles (vacío = ninguno)
             self._grupos = []
-            self.split.addWidget(cont)
+        else:
+            self.split = QSplitter(Qt.Vertical)
+            lay.addWidget(self.split)
         self.tabla = QTableWidget()
         self.tabla.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tabla.setAlternatingRowColors(True)
@@ -275,6 +395,9 @@ class Pagina(QWidget):
         t.resizeColumnsToContents()
         t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         t.horizontalHeader().setStretchLastSection(self.estirar_ultima if estirar is None else estirar)
+        if self.fig is not None:       # en la página con desplazamiento, la tabla mide lo que necesita
+            t.setFixedHeight(int(min(1000, max(90, t.horizontalHeader().height() + 28 +
+                                                len(filas) * t.verticalHeader().defaultSectionSize()))))
 
     def limpiar(self):
         if self.fig is not None:
@@ -285,6 +408,11 @@ class Pagina(QWidget):
                 pass
 
     # -- selección de gráficos ------------------------------------------------
+    @staticmethod
+    def _k(titulo):
+        """Clave estable del gráfico: no cambia con la unidad (mm/min ↔ g/ton)."""
+        return re.sub(r"\((mm/min|g/ton)\)", "(u)", titulo)
+
     def _detectar_grupos(self):
         """Agrupa los ejes por posición (un eje gemelo comparte posición con su principal)."""
         grupos = {}
@@ -303,16 +431,22 @@ class Pagina(QWidget):
         return res
 
     def _marcar(self, titulo, marcado):
-        todos = [t for t, _ in self._grupos]
+        todos = [self._k(t) for t, _ in self._grupos]
         cur = set(todos) if self._sel is None else set(self._sel)
-        (cur.add if marcado else cur.discard)(titulo)
-        self._sel = None if (len(cur) == len(todos) or not cur) else cur
+        (cur.add if marcado else cur.discard)(self._k(titulo))
+        self._sel = None if len(cur) == len(todos) else cur
         self._aplicar_seleccion()
         self._rehacer_menu()
         self.canvas.draw_idle()
 
     def _mostrar_todos(self):
         self._sel = None
+        self._aplicar_seleccion()
+        self._rehacer_menu()
+        self.canvas.draw_idle()
+
+    def _ninguno(self):
+        self._sel = set()
         self._aplicar_seleccion()
         self._rehacer_menu()
         self.canvas.draw_idle()
@@ -325,11 +459,16 @@ class Pagina(QWidget):
         a.setChecked(self._sel is None)
         a.triggered.connect(lambda _=False: self._mostrar_todos())
         m.addAction(a)
+        n = QAction("Deseleccionar todos", m)
+        n.setCheckable(True)
+        n.setChecked(self._sel is not None and not self._sel)
+        n.triggered.connect(lambda _=False: self._ninguno())
+        m.addAction(n)
         m.addSeparator()
         for t, _ in self._grupos:
             ac = QAction(t, m)
             ac.setCheckable(True)
-            ac.setChecked(self._sel is None or t in self._sel)
+            ac.setChecked(self._sel is None or self._k(t) in self._sel)
             ac.triggered.connect(lambda chk=False, t=t, ac=ac: self._marcar(t, ac.isChecked()))
             m.addAction(ac)
         self.btn_graf.setText("Gráficos ▾" if self._sel is None else f"Gráficos ({len(self._sel)}) ▾")
@@ -340,7 +479,7 @@ class Pagina(QWidget):
     def _aplicar_seleccion(self):
         import math
         fig = self.fig
-        if self._sel is None:
+        if not self._apilar and self._sel is None:
             try:
                 fig.set_layout_engine("constrained")
             except Exception:
@@ -350,33 +489,50 @@ class Pagina(QWidget):
                     ax.set_visible(True)
                     ax.set_in_layout(True)
             return
-        vis = [(t, axs) for t, axs in self._grupos if t in self._sel]
+        vis = [(t, axs) for t, axs in self._grupos if self._sel is None or self._k(t) in self._sel]
         for t, axs in self._grupos:
+            mostrar = self._sel is None or self._k(t) in self._sel
             for ax in axs:
-                ax.set_visible(t in self._sel)
+                ax.set_visible(mostrar)
         try:
             fig.set_layout_engine("none")
         except Exception:
             pass
         n = len(vis)
-        cols = 1 if n == 1 else 2
-        filas = math.ceil(n / cols)
+        if self._apilar and self._fijar_alto:
+            self.canvas.setFixedHeight(max(n, 1) * self.alto_graf + 6 if n else 80)
+        cols = 1 if (self._apilar or n == 1) else 2
+        filas = math.ceil(n / cols) if n else 1
         for k, (t, axs) in enumerate(vis):
             r, c = divmod(k, cols)
             w, h = 1 / cols, 1 / filas
             x0, y0 = c * w, 1 - (r + 1) * h
-            pos = [x0 + 0.075 * w, y0 + 0.17 * h, 0.89 * w - 0.01, 0.70 * h]
+            if self._apilar:
+                pos = [x0 + 0.06 * w, y0 + 0.19 * h, 0.89 * w, 0.64 * h]
+            else:
+                pos = [x0 + 0.075 * w, y0 + 0.17 * h, 0.89 * w - 0.01, 0.70 * h]
             for ax in axs:
                 ax.set_position(pos)
                 ax.tick_params(axis="x", labelbottom=True) if ax is axs[0] else None
                 if ax is axs[0]:
                     ax.tick_params(axis="y", labelleft=True)
+            if self._apilar:      # rótulos largos del eje Y (p. ej. barras horizontales): correr el margen izquierdo
+                try:
+                    rend = fig.canvas.get_renderer()
+                    bb = axs[0].yaxis.get_tightbbox(rend)
+                    if bb is not None and bb.x0 < 6:
+                        ex = (6 - bb.x0) / fig.bbox.width
+                        for ax in axs:
+                            ax.set_position([pos[0] + ex, pos[1], pos[2] - ex, pos[3]])
+                except Exception:
+                    pass
 
     def dibujar(self):
         if self.fig is not None:
             self._grupos = self._detectar_grupos()
-            if self._sel is not None:
-                self._sel = {t for t in self._sel if t in {g for g, _ in self._grupos}} or None
+            if self._sel:
+                claves = {self._k(g) for g, _ in self._grupos}
+                self._sel = {t for t in self._sel if t in claves} or None
             self._aplicar_seleccion()
             self._rehacer_menu()
             self.canvas.draw_idle()
@@ -503,6 +659,8 @@ class Ventana(QMainWindow):
                "Defina una vez la carpeta (p. ej. sincronizada con SharePoint) donde está cada tipo de planilla")
         mn = m.addMenu("Exportar")
         accion(mn, "Excel…", self.exportar)
+        accion(mn, "Resumen en PDF (elegir contenido)…", self.exportar_pdf,
+               "Elija qué pestañas, gráficos y tablas incluir; genera un PDF horizontal")
         accion(mn, "Datos para el visor (iPad / iPhone)…", self.exportar_visor,
                "Genera el archivo que abre el visor web en iPad (completo) e iPhone (resumen)")
         self.btn_ppt = accion(mn, "Exportar presentación (PPTX)…", self.exportar_ppt,
@@ -2268,6 +2426,144 @@ class Ventana(QMainWindow):
             f"PSD · Reportabilidad — Planta Santo Domingo\n\nVersión: {VERSION}\n"
             "Las versiones numeradas (v22, v23, …) coinciden con los Releases de GitHub.\n"
             "«desarrollo» = ejecutado desde el código fuente (python psd_app.py).")
+
+    def _png_grafico(self, pg, clave, ancho=11.0, alto=4.3, dpi=130):
+        """PNG de un solo gráfico de la página (el resto oculto), con el aspecto de la pantalla."""
+        import io
+        fig = pg.fig
+        viejo = fig.get_size_inches().copy()
+        sel, fijar = pg._sel, pg._fijar_alto
+        try:
+            pg._sel, pg._fijar_alto = {clave}, False
+            fig.set_size_inches(ancho, alto, forward=False)
+            pg._aplicar_seleccion()
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=dpi, facecolor=fig.get_facecolor())
+            return buf.getvalue()
+        finally:
+            pg._sel, pg._fijar_alto = sel, fijar
+            fig.set_size_inches(viejo[0], viejo[1], forward=False)
+
+    def exportar_pdf(self):
+        """Resumen en PDF horizontal: el usuario marca pestañas, gráficos y tablas."""
+        if not self.R:
+            QMessageBox.information(self, "Resumen PDF", "Cargue primero los datos del mes.")
+            return
+        from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem, QDialogButtonBox
+        self.pg_comp()
+        nombres = {id(v): k for k, v in self.p.items()}
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Resumen en PDF — qué incluir")
+        dlg.resize(560, 640)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("Marque las pestañas, gráficos y tablas que irán en el PDF.\n"
+                             "Por defecto va la pestaña Resumen completa; marque más si los necesita."))
+        arbol = QTreeWidget()
+        arbol.setHeaderHidden(True)
+        lay.addWidget(arbol, 1)
+        for i in range(self.tabs.count()):
+            pg = self.tabs.widget(i)
+            clave = nombres.get(id(pg))
+            if clave is None:
+                continue
+            raiz = QTreeWidgetItem(arbol, [self.tabs.tabText(i)])
+            raiz.setFlags(raiz.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+            raiz.setData(0, Qt.UserRole, clave)
+            marcado = Qt.Checked if clave == "resumen" else Qt.Unchecked
+            n = 0
+            if pg.fig is not None:
+                for t, _ in pg._grupos:
+                    h = QTreeWidgetItem(raiz, [f"Gráfico: {t}"])
+                    h.setFlags(h.flags() | Qt.ItemIsUserCheckable)
+                    h.setCheckState(0, marcado)
+                    h.setData(0, Qt.UserRole, ("g", pg._k(t)))
+                    n += 1
+            for tb, nom in ((pg.tabla, "Tabla"), (getattr(pg, "tabla2", None), "Tabla 2")):
+                if tb is not None and tb.columnCount():
+                    h = QTreeWidgetItem(raiz, [nom])
+                    h.setFlags(h.flags() | Qt.ItemIsUserCheckable)
+                    h.setCheckState(0, marcado)
+                    h.setData(0, Qt.UserRole, ("t", tb))
+                    n += 1
+            if not n:
+                arbol.takeTopLevelItem(arbol.indexOfTopLevelItem(raiz))
+                continue
+            raiz.setCheckState(0, marcado)
+            raiz.setExpanded(clave == "resumen")
+        fila = QHBoxLayout()
+        b1, b2 = QPushButton("Marcar todo"), QPushButton("Desmarcar todo")
+        def todo(est):
+            for j in range(arbol.topLevelItemCount()):
+                arbol.topLevelItem(j).setCheckState(0, est)
+        b1.clicked.connect(lambda: todo(Qt.Checked))
+        b2.clicked.connect(lambda: todo(Qt.Unchecked))
+        fila.addWidget(b1)
+        fila.addWidget(b2)
+        fila.addStretch(1)
+        lay.addLayout(fila)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Generar PDF…")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        elegidos = []
+        for j in range(arbol.topLevelItemCount()):
+            raiz = arbol.topLevelItem(j)
+            gs, ts = [], []
+            for k in range(raiz.childCount()):
+                h = raiz.child(k)
+                if h.checkState(0) == Qt.Checked:
+                    tipo, v = h.data(0, Qt.UserRole)
+                    (gs if tipo == "g" else ts).append(v)
+            if gs or ts:
+                elegidos.append((raiz.data(0, Qt.UserRole), raiz.text(0), gs, ts))
+        if not elegidos:
+            QMessageBox.information(self, "Resumen PDF", "No marcó nada para incluir.")
+            return
+        ym = self.datos.mes
+        ruta, _ = QFileDialog.getSaveFileName(
+            self, "Guardar resumen PDF", "PSD_Resumen" + (f"_{core.clave_mes(ym)}" if ym else "") + ".pdf", "PDF (*.pdf)")
+        if not ruta:
+            return
+        self.generar_pdf(ruta, elegidos)
+        QMessageBox.information(self, "Resumen PDF", f"PDF guardado en:\n{ruta}")
+
+    def generar_pdf(self, ruta, elegidos):
+        """elegidos: [(clave_pagina, titulo_pestaña, [claves de gráficos], [tablas])]."""
+        import base64
+        from PySide6.QtGui import QTextDocument, QPageLayout
+        from PySide6.QtPrintSupport import QPrinter
+        mes = core.clave_mes(self.datos.mes) if getattr(self.datos, "mes", None) else "todos los datos"
+        html = ["<h1>PSD · Reportabilidad — Planta Santo Domingo</h1>"
+                f"<p>Mes: {mes} · versión {VERSION} · {dt.datetime.now():%d-%m-%y %H:%M}</p>"]
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for n, (clave, titulo, gs, ts) in enumerate(elegidos):
+                pg = self.p[clave]
+                html.append(f'<h2 style="page-break-before:{"always" if n else "auto"}">{titulo}</h2>')
+                for g in gs:
+                    png = self._png_grafico(pg, g)
+                    html.append('<p><img src="data:image/png;base64,' + base64.b64encode(png).decode() +
+                                '" width="1000"></p>')
+                for t in ts:
+                    html.append('<table border="1" cellspacing="0" cellpadding="3" style="font-size:8pt"><tr>' +
+                                "".join(f"<th>{t.horizontalHeaderItem(j).text()}</th>" for j in range(t.columnCount())) + "</tr>")
+                    for i in range(t.rowCount()):
+                        html.append("<tr>" + "".join(
+                            f"<td>{t.item(i, j).text() if t.item(i, j) else ''}</td>" for j in range(t.columnCount())) + "</tr>")
+                    html.append("</table><p></p>")
+            pr = QPrinter(QPrinter.HighResolution)
+            pr.setOutputFormat(QPrinter.PdfFormat)
+            pr.setOutputFileName(ruta)
+            pr.setPageOrientation(QPageLayout.Landscape)
+            doc = QTextDocument()
+            doc.setHtml("".join(html))
+            doc.print_(pr)
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.refrescar()
 
     def imprimir(self):
         """Imprime (o guarda como PDF) la pestaña actual: título, gráficos y tabla."""

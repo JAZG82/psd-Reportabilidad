@@ -80,6 +80,7 @@ def construir(v):
         if pg.fig is not None:
             orig = pg.fig.get_size_inches().copy()
             sel = pg._sel
+            pg._apilar = False                                    # el visor usa su propia disposición
             try:
                 pg._sel = None                                    # todos los gráficos, no solo los elegidos
                 if fn_:
@@ -94,6 +95,7 @@ def construir(v):
                     entrada["fig_tel"] = _svg(pg.fig, ANCHO_TELEFONO, TELEFONO[clave] * n)
             finally:
                 pg._sel = sel
+                pg._apilar = True
                 pg.fig.set_size_inches(orig[0], orig[1], forward=False)
         for t in (pg.tabla, getattr(pg, "tabla2", None)):
             tb = _tabla(t)
