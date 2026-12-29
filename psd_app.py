@@ -1488,6 +1488,12 @@ class Ventana(QMainWindow):
             ("Ley cabeza CuT (%)", fn(K["cab"], 3), fn(pl["ley"], 2), fn(av(K["cab"], pl["ley"]), 0, " %"),
              f"ponderada por molido, {K['n_con_ley']} turnos con ley"),
             ("Ley cabeza CuS (%)", fn(K["cab_cus"], 3), "", "", "cobre soluble en alimentación"),
+            ("Cu soluble en alimentación (% del Cu total)", fn(K["pct_cus_alim"], 1, " %"), "", "",
+             f"{fn(K['cu_s_alim'], 1)} t Cu soluble de {fn(K['cu_t_sub'], 1)} t Cu (CuS/CuT del Log, ponderado por molido); "
+             f"{K['n_cab_in']} de {K['n_con_ley']} turnos con ley; turnos sin CuS o CuT no entran"),
+            ("Cu insoluble en alimentación (% del Cu total)", fn(K["pct_cui_alim"], 1, " %"), "", "",
+             f"{fn(K['cu_in_alim'], 1)} t Cu insoluble (CuT − CuS); suma 100 % con el soluble; ley CuT de esos turnos {fn(K['cab_t_sub'], 3)} % "
+             f"= CuS {fn(K['cab_s_sub'], 3)} % + CuI {fn(K['cab_in'], 3)} %"),
             ("Cu fino alimentado (t)", fn(K["cu_alim"], 1), fn(cu_alim_plan, 1), "", "solo turnos con ley de cabeza"),
             ("Concentrado filtrado seco (DMT)", fn(K["dry"], 1), fn(K["dmt_plan"], 1), fn(av(K["dry"], K["dmt_plan"]), 1, " %"),
              "plan = Cu fino plan / ley de concentrado"),
@@ -1524,7 +1530,9 @@ class Ventana(QMainWindow):
             ("ALIMENTACIÓN A PLANTA", ("Molienda (t)", "Horas molino (h)", "Rate molino (t/h)",
                                        "Agua de mar consumida (m³)",
                                        "Agua de mar (m³/t molida)", "Ley cabeza CuT (%)", "Ley cabeza CuS (%)",
-                                       "Ley cabeza Cu insoluble (%)", "Cu fino alimentado (t)")),
+                                       "Ley cabeza Cu insoluble (%)",
+                                       "Cu soluble en alimentación (% del Cu total)", "Cu insoluble en alimentación (% del Cu total)",
+                                       "Cu fino alimentado (t)")),
             ("RECUPERACIONES", ("Rec CuT balance de masa (%)", "Rec CuI balance de masa (%)", "Rec CuS balance de masa (%)",
                                 "Rec CuT por leyes (%)", "Rec CuI por leyes (%)")),
             ("CONCENTRADO", ("Concentrado filtrado seco (DMT)", "Concentrado filtrado húmedo (t)",

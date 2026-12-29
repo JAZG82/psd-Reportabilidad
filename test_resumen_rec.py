@@ -50,6 +50,15 @@ def main():
             assert K["cu_filt"] > cu_dentro                       # el total filtrado sigue incluyendo todo
         if mes == (2026, 12):
             assert abs(K["rec_bm"] - 73.07) < 0.05 and abs(K["rec_in_bm"] - 76.35) < 0.05 and abs(K["rec_s_bm"] - 24.23) < 0.05
+        # distribución soluble/insoluble de la alimentación: suman 100 % y las leyes cuadran (mismos turnos)
+        assert abs(K["pct_cus_alim"] + K["pct_cui_alim"] - 100) < 1e-9
+        assert abs(K["cab_s_sub"] + K["cab_in"] - K["cab_t_sub"]) < 1e-9
+        assert 0 <= K["pct_cus_alim"] <= 100
+        # solo turnos con CuT y CuS: recomputo independiente
+        ts = [r for r in R.turnos if r["molido"] > 0 and r["cab"] and r["cab_cus"] is not None and r["cab_cus"] <= r["cab"]]
+        assert abs(K["mol_sub"] - sum(r["molido"] for r in ts)) < 1e-6
+        print(mes, "% soluble/insoluble alimentación:", round(K["pct_cus_alim"], 1), round(K["pct_cui_alim"], 1),
+              "| CuT/CuS/CuI turnos con CuS:", round(K["cab_t_sub"], 3), round(K["cab_s_sub"], 3), round(K["cab_in"], 3), "| n", K["n_cab_in"])
         print(mes, "bm CuT/CuI/CuS:", round(K["rec_bm"], 1), round(K["rec_in_bm"], 1), round(K["rec_s_bm"], 1), "excluidos:", K["bm_excl_n"], round(K["bm_excl_cu"], 1))
         print(mes, "turnos con rec_bm:", n, "rec_s_bm:", round(K["rec_s_bm"], 1))
     print("OK")
